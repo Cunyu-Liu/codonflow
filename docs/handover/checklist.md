@@ -1,5 +1,6 @@
-# CodonFlow Checklist（A7 当前有效验收）
+# CodonFlow Checklist（A7 历史验收；当前执行见 A10）
 
+> **2026-11-29 Owner 战略更新**：本文件保留 A7 历史验收，不作为当前 A10 执行入口。当前只做计算、不做湿实验/DBTL；坚持 protein/family/study OOD 并补合格数据；以可发表论文和合法高指标为目标。真实生物功能、疗效、免疫原性和普遍表达提升不得声称；强 baseline、冻结划分、独立复核和完整成本仍是硬约束。
 > 生效日期：2026-11-01。旧 A–L 勾选不再作为当前验收依据；历史轨迹见 journals、HANDOFF 和 `AUDIT_REFLECTION_20261101.md`。
 > 只有产物、独立核验和对应科学问题同时满足才可勾选。文件存在、loss 下降、测试通过或 GPU 运行均不等于科学通过。
 
@@ -10,6 +11,8 @@
 - [x] 全部交接文档完成只读审计与反思记录。
 - [x] 文献审计补入 mRNA-GPT、AReUReDi、MOG-DFM、TR2-D2；RayGun/SCISOR 从数值主表排除。
 - [x] 当前 spec/tasks/checklist/runbook/论文提纲已统一为 A7。
+- [x] 主研究目标为检验CodonFlow能否在统一benchmark、独立确认和质量—成本上超越现有方法（H0），不预设其成立；原始G2失败保留。
+- [x] 人类源谱系已解释并固定下载版本：审计`source_lineage_human/manifest.json` SHA256=`2eed1bca…`，提交`31072aea`，回归224 passed、1 skipped。
 - [x] 正式模型结果产生前，已登记 G2 uniform 工程澄清：保留更强的全局逐位置同义均匀采样；局部搜索与 learned 使用单密码子核，配对初始、scorer、预算与全部 Gate 阈值不变。
 
 ## C1. 可复用历史资产（不代表性能通过）
@@ -57,6 +60,8 @@
 - [ ] Holm 校正后 Wilcoxon signed-rank `p<0.05`（两臂 Holm p=1.0，未达）。
 - [ ] identity/legal=100% 已通过；但最低 NED ratio FULL=0.133、EDIT=0.163，低于0.70，未达。
 - [x] Go/No-Go 由冻结 artifact 自动裁决；独立重算一致为 **No-Go**，未以其他弱 baseline 替代。
+- [x] T3.7 proposal-in-the-loop 补充诊断完成：18/18真实CUDA、identity=100%、500唯一解；Gate与独立重跑SHA=`6de0998d…`逐字节一致，原始点审计SHA=`b578b267…`。FULL/EDIT逐基因中位AUC相对变化+18.03%/+35.62%，但耗时比中位20.79×/2.62×；仅形成后续假设，不翻案G2。原388唯一解partial及恢复历史完整保留。
+- [x] T3.8其余15开发基因复现：90/90完成，Gate与独立重跑SHA256=`835ffe64…`逐字节一致，原始审计=`3d3c1c40…`。15/15基因正向，FULL/EDIT中位AUC+59.95%/+68.73%，耗时比42.68×/2.41×；只作开发证据，不是外部SOTA。
 
 ## C5. G3 short-rollout 净收益
 

@@ -250,3 +250,11 @@ PYTHONPATH=src:. /root/miniconda3/envs/codonflow/bin/python scripts/a10_03_verif
 - v15 精确快照在 12 个并发 CUDA 进程、`CUDA_LAUNCH_BLOCKING=1` 下全部 backward 完成，梯度有限；这支持 blocking 运行时隔离，但不证明原 IMA 根因已修复。
 - v15 的 16 个 independent/position cache 已逐份通过 `load_shard` identity/spec/SHA、18 curves、3 selected members 与 science SHA 校验；清单 `/dev/shm/codonflow_a10_e2/v15_cache_integrity_v1.json`。0 kinetic cache。
 - v16 输出 `/dev/shm/codonflow_a10_e2/kinetic_development_v16`，复用 v15 cache，producer `493604`、12 workers，显式 `CUDA_LAUNCH_BLOCKING=1`；预期 16 cache hits、11 kinetic misses。数学代码、protocol、统计、Gate 与 `1e-10` 未改。temporary 与永久迁移边界不变，H2/G1 未裁决。
+
+## 11. 2026-11-29 Owner 战略统一
+
+- 只做计算研究，不开展湿实验/DBTL；E6 前瞻湿实验从当前关键路径移除。
+- 坚持 protein/family/study OOD 主张，必须补充满足相应序列几何、构建上下文和分组条件的数据；Goodman 33 nt N 端构建窗不能替代。
+- 以可发表论文为目标，推进合法高指标：强 baseline、冻结划分、独立复核、完整成本和失败边界仍是硬约束。
+- 不得声称真实生物功能、疗效、免疫原性或普遍表达提升；禁止 target leakage、伪造轨迹/成本、弱 baseline 包装、把 proxy 当真实功能或事后挑选阳性结果。
+- 本战略不改变 E2/H2/G1 未裁决、untouched 冻结和 temporary 产物迁移边界。

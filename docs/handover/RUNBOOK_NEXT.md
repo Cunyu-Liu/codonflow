@@ -1,5 +1,6 @@
-# CodonFlow RUNBOOK（A7 · 按科学门执行）
+# CodonFlow RUNBOOK（A7 历史；当前执行见 A10）
 
+> **2026-11-29 Owner 战略更新**：本文件保留 A7 历史操作，不作为当前 A10 执行入口。当前只做计算、不做湿实验/DBTL；坚持 protein/family/study OOD 并补合格数据；以可发表论文和合法高指标为目标。不得声称真实生物功能/疗效/免疫原性；强 baseline、冻结划分、独立复核和完整成本仍是硬约束。
 > 生效日期：2026-11-01。与 `spec.md`、`tasks.md`、`checklist.md` 配套。
 > 当前动作：**G2 已正式 No-Go，324/324结果与独立重算一致。仅允许训练诊断与负结果路线；禁止G3、D5确认、扩参、RLOO或SOTA写作。**
 > 路径纪律：代码与 Git 提交在 `/home/codonflow`；大型数据、权重、日志和 artifacts 在 `/teams/HoulabData_1788502323/liucunyu/codonflow1031/`。
@@ -176,11 +177,11 @@ D5 只能支持操作定义的同源泛化。确认集一旦被用于调参，�
 
 ## 10. 当前唯一下一步
 
-先读 `HANDOFF_A7_20261116.md`、`RECOVERY_A7.md` 和 `PROMPT_NEXT_AGENT_A7.md`。G0 与双臂 G1 已通过；G2 已正式 **No-Go**。当前完整回归为 **212 passed, 1 skipped**，分析修复提交为 `3d09147e9b8a3aab50faddbc89269b0609bbfeb4`。
+先读 `HANDOFF_A7_20261116.md`、`RECOVERY_A7.md` 和 `PROMPT_NEXT_AGENT_A7.md`。主目标为检验CodonFlow能否在统一benchmark、独立确认和质量—成本上超越现有方法（H0），不是当前结论。G0 与双臂 G1 已通过；G2 已正式 **No-Go**。当前完整回归为 **224 passed, 1 skipped**，源谱系修复提交为 `31072aea`。
 
 324/324结果已完成，identity/legal=100%；FULL/EDIT中位相对改善−94.28%/−93.47%，CI均完全低于0，Holm p=1.0，最低NED ratio=0.133/0.163。两臂18/18基因均负效应，hill-climbing均为最强基线。原Gate SHA256=`a2e157b2…`，独立重算SHA256=`9a1b5c9b…`，逐项一致。主图、三预算Pareto、best-at-budget、非支配覆盖和成本表均已生成并核验。
 
-**禁止重跑G2或启动G3、D5确认、扩参、RLOO、SOTA写作。** T3.5诊断已完成：`g2_failure_diagnostics.json` SHA256=`1db92329…`，原始500点独立重算一致；learned编辑比例1.90%/2.63% vs hill 38.24%，NED 0.013/0.020 vs 0.062，learned 154/143s vs hill 126s，支持终端优化不足但不证明唯一机制或容量上限。T3.6协议已冻结于 `docs/plans/2026-11-16-g2-proposal-in-loop-diagnostic-design.md`，当前仅允许T3.7 proposal-in-the-loop诊断，阳性仅形成后续假设，阴性支持负结果。PPT已50页，SHA256=`6fad2279…`。
+**禁止重跑G2或启动G3、D5确认、扩参、RLOO、SOTA写作。** T3.7 proposal-in-the-loop已完成18/18并独立复核；Gate与重跑SHA256=`6de0998d…`逐字节一致，原始点审计SHA256=`b578b267…`。FULL/EDIT逐基因中位AUC相对变化+18.03%/+35.62%，但耗时比中位20.79×/2.62×，仅形成后续假设，不翻案G2。原388唯一解partial及技术修正历史完整保留。T3.8其余15开发基因复现已完成90/90，Gate与独立重跑SHA256=`835ffe64…`逐字节一致，原始审计=`3d3c1c40…`；15/15基因正向，FULL/EDIT中位AUC+59.95%/+68.73%，耗时比42.68×/2.41×，只作开发证据。当前外部实际预算重评位于`eval_outputs/a7_external_actual_budget/`，执行提交`dc75b056`，回归228 passed、1 skipped；等待54文件完整审计后分层并评审confirmation24。PPT已52页，SHA256=`3cb3890d…`；journal至108节。
 
 独立 MFE/NED 复算入口（seeds 1/2 生成完成后运行；只读原结果，缺少 ViennaRNA 时必须失败）：
 
