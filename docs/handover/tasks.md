@@ -61,6 +61,18 @@ G0 closeout v3 SHA 为 `93928d6b6c2599d7e18e59896863f4b3bea91b3e034f64538631d395
 **输出**：数据卡与来源 manifest、raw/clean/split SHA、QC/分布/泄漏报告、baseline manifest 与 smoke、冻结协议和运行台账均已由 G0 closeout v3 验收；汇总见 `交接文档/HANDOFF_A10_01_E0_20261123.md`。closeout v3 与独立复核 SHA、20/20、45 tests 和 A10 定向 251 passed 登记如上。
 **验收**：**E0 与 A10-G0 已勾选完成**，裁决为 `A10_G0=PASS_DATA_AND_BASELINE_READY`。当前 E1 已完成且 H1 为开发集阳性；E2 v7 已于 2026-11-24 因 batch sample 10 normalized residual `8.842e-06 > 1e-10` fail-closed 退出，无 `summary.json` 或 `predictions.npz`，不能称训练完成，恢复工作在进行。H2/G1 未裁决且未通过，E3/G2 未证；`final_untouched=false`、`SOTA=false`，生成训练仍须 G2，E4 不称 SOTA。
 
+## A10-01B · 补充 protein/family/study OOD 合格数据（2026-11-29 owner 战略）
+
+**状态：候选审计已建立，raw 取得与 QC 未完成；可与 E2 工程恢复并行，但不得提前读取最终 target outcome。**
+**依赖：A10-01/G0；不替代 E2/G1。**
+
+- [x] 建立 `交接文档/A10_OOD_DATA_CANDIDATE_AUDIT_20261129.md`，区分 RiboDecode/RPFdb、Schmitz GFP Sort-seq、RSSP-AutoML 与既有 Goodman/Boël/Cambray 的可用边界。
+- [ ] 优先审计 RiboDecode Figshare `10.6084/m9.figshare.28916288.v3` 与补充数据：license、raw accession、gene/study split、P-site/coverage/重复、构建几何、第三方预训练污染；冻结我方协议后才读 target outcome。
+- [ ] 定向寻找多蛋白、全长或明确长 CDS、连续表达结局、固定蛋白同义变体的公开 raw；找不到则显式降级主张，不得混入片段/非同义数据。
+- [ ] 完成 raw-clean SHA、泄漏审计、nested grouped split 和成本登记；未合格前不得进入 T1/T2 主表。
+
+**验收**：数据资格与主张一一对应；protein/family/study OOD 不得由 Goodman 33 nt 构建窗、Schmitz 8-codon GFP 或 RSSP 180 bp fusion 替代。
+
 ## A10-02 · 完成 E1：低自由度观察模型与跨研究可分性
 
 **状态：已完成；H1 为开发集阳性判决，不是最终跨研究阳性。**

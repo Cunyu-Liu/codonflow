@@ -135,6 +135,10 @@
 - **MAGE functional untouched 19072 行**：继续冻结，除非 owner 另行明确授权；不得通过派生文件间接读取。
 - **untouched24**：继续冻结，最终协议冻结且授权明确后一次使用。
 
+### 3.2B protein/family/study OOD 数据补充（2026-11-29）
+
+Owner 已明确坚持 protein/family/study OOD。候选审计见 `交接文档/A10_OOD_DATA_CANDIDATE_AUDIT_20261129.md`：RiboDecode/RPFdb 优先审计 study/environment OOD 与跨蛋白回顾性计算验证；Schmitz GFP Sort-seq 与 RSSP-AutoML 只能作限定辅助。尚未确认一个可直接支持 E. coli 固定蛋白全长同义 CDS + protein/family OOD 连续功能的公开数据集；未合格前不得进入主表或扩展主张。
+
 ### 3.3 E0 必须交付的数据审计
 
 1. **来源**：accession/release/URL/license/下载时间/raw-clean SHA/处理谱系；论文样本数不等于已拥有数据。
