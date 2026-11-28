@@ -15,6 +15,13 @@
 | **Boël6348（已有）** | 历史审计 | ordinal、天然跨蛋白非同义变体 | 匹配测量性质的辅助任务/对照 | 连续同义功能库、固定蛋白同义设计 | 保持辅助角色 |
 | **Cambray2018（已有）** | 历史审计 | 96 bp N 端片段且氨基酸变化 | 非固定蛋白辅助研究 | 固定蛋白同义主表 | 保持排除主表 |
 
+## 1B. 取得状态与失败证据（2026-11-29）
+
+- RiboDecode Figshare v3 页面确认 **CC BY 4.0**，文件为 `RiboDecode_v1.2.zip` 841.29 MB、`dataset for translation model.zip` 116.31 MB；但 `ndownloader/files/57893044` 与 `ndownloader/articles/28916288/versions/3` 均返回 **403**，未取得数据。
+- Zenodo `17096436` 仅含 131.8 kB 代码 zip，不含 processed dataset。
+- PMC supplementary MOESM3/MOESM4 直链返回 reCAPTCHA HTML，不是 xlsx；失败文件保留为 `/dev/shm/codonflow_a10_e2/ood_candidates/ribodecode/*.recaptcha.html`，SHA `b19867e8…`、`4b41446e…`，不得用于分析。
+- 因此 RiboDecode 目前仍是**候选**，不是已取得数据；需合法可访问镜像/作者补充入口或浏览器人工验证后再下载。不得绕过访问控制。
+
 ## 2. 当前结论
 
 - **尚未确认一个可直接支持“E. coli 固定蛋白全长同义 CDS + protein/family OOD 连续功能”的公开数据集。**
