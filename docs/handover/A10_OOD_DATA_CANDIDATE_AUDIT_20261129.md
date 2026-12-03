@@ -41,3 +41,35 @@
 - [RiboDecode / Deep generative optimization of mRNA codon sequences](https://pmc.ncbi.nlm.nih.gov/articles/PMC12612108/)
 - [Schmitz & Zhang 2021, Massively parallel gene expression variation measurement of a synonymous codon library](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927243/)
 - [Automated characterization and analysis of expression compatibility between regulatory sequences and metabolic genes in E. coli](https://pmc.ncbi.nlm.nih.gov/articles/PMC11137365/)
+## 2026-12-03　研究级测量数据和最接近的测量校正工作
+
+本轮检索聚焦于一个问题：不同研究的 Ribo-seq 数值尺度能在多大程度上改变评估结果。检索来源包括 PubMed/PMC、bioRxiv、期刊原文、作者仓库、Figshare 与 DataCite。检索词包括 “ribosome profiling protocol variability”, “cross-study ribosome profiling bias”, “choros correction footprint bias”, “RPFdb v3.0 metadata”, “Ribo-seq rRNA reads reveal” 和 Figshare 数据 DOI。纳入有公开研究元数据、可追溯原始比较或明确测量模型的一手材料。区分预印本和正式发表的版本。排除综述作为实测证据、同文的 PDF 重复条目及指标不一致的跨文排名。此次为定向更新，未完成覆盖所有宿主和功能任务的系统综述。
+
+| 来源 | 可核事实 | 对本轮判断的影响 |
+|---|---|---|
+| Mohammad、Green、Buskirk，eLife 2019 | 同一类细菌样本采用不同实验处理会改变观察到的足迹分布 | 多种处理都能改变观测。E1 汇总标签无法归因到某个步骤。[原文](https://elifesciences.org/articles/42591) |
+| choros，bioRxiv 2023 版本 | 对足迹读数显式建模，以区分生物贡献和建库偏差；论文引文 3 指向 Ingolia 等 2009 年的原始 Ribo-seq 工作，方法段提供 R 实现 | 测量偏差与生物过程分开建模已有先例。本项目目前提供的是开发研究中的常数效应大小对照，缺少相同原始输入下的直接方法比较。[预印本及引文](https://pmc.ncbi.nlm.nih.gov/articles/PMC9980091/) · [作者代码](https://github.com/lareaulab/choros) |
+| RPFdb v3.0，Nucleic Acids Research 2025 数据库专刊 | 作者登记 496 个研究、5,018 个 Ribo-seq 数据集，另有 2,343 份匹配 RNA-seq 数据集，涵盖 34 个物种 | 可查研究与共测信息。数据库条目数量不能作为独立研究数或本项目的有效样本量。[数据库论文](https://academic.oup.com/nar/article/53/D1/D293/7774864) |
+| Ribo-seq rRNA reads reveal co-predicted signatures …，Briefings in Bioinformatics 2026 | 166 项人和小鼠研究的补表 1 记录 RNase、片段长度、组织等协议字段；分析对象是 rRNA reads | 可作为研究来源和协议字段的参照。该研究的 rRNA 指标与本项目 mRNA 位点 TB-MSE 不同。[正式论文](https://doi.org/10.1093/bib/bbag575) |
+
+**RiboDecode v3 获取状态的更新。** 实际读取到版本 API 及 DataCite 的 DOI 记录，发布日期为 2025-09-12。两个归档为 882,153,661 和 121,954,830 字节。Figshare 版本 API 的 license 子字段为空，DataCite 同一版本的 rightsList 明确登记 CC BY 4.0。许可引用应指向带版本的 DOI 权利记录。本轮核对了目录元数据；未打开压缩包及最终研究结局，因此未核实 run→study 映射、处理流程或独立性。优先用公开样本表核对 accession、重复和研究归属，在冻结独立研究前排除与开发集重叠的来源。外部数据当前只计为候选，使用条目数不计入有效样本量。[Figshare 版本记录](https://api.figshare.com/v2/articles/28916288/versions/3) · [DataCite 权利记录](https://api.datacite.org/dois/10.6084/m9.figshare.28916288.v3)
+
+## 独立跨研究测量校准分析（2026-12-03，待讨论）
+
+项目负责人已选择将跨研究测量校准单独立项，先讨论数据与判据。本节登记候选和研究问题，最终留出研究的使用仍需与原项目划分核对。本次检索只读取公共研究或样本注册信息，未下载候选读段、计数表或结果向量。
+
+**开发样本溯源。** RiboMIMO 原文明确将源 Mohammad16 指向大肠杆菌 GSE72899，将目标 Subtelny14 指向酿酒酵母 GSE53268 中的 GSM1289257。后者的 GEO 注册题名为 Cerevisiae_RPF，BioSample 为 SAMN02444004，实验号为 SRX391790。GEO 还标记 GSE75897 曾再分析这个样本。若以后采用 GSE75897，必须按原始样本或测序 run 去重；只比较 Series 编号会把再分析误作独立重复。[RiboMIMO 原文 Methods](https://pmc.ncbi.nlm.nih.gov/articles/PMC8026034/) · [GSM1289257 样本记录](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM1289257)
+
+| 用途 | 项目与拟纳入样本 | 可以检验什么 | 取得与成本 |
+|---|---|---|---|
+| 建议首选 | GSE109734 / PRJNA431807；酿酒酵母 BY4741 野生型对照；GSM2958782、GSM2958783、GSM2958784，对应 SRR6515961、SRR6515962、SRR6515963 | 与 Subtelny14 同物种、不同研究。三个独立编号的野生型 RPF 重复可用于检查结论方向，其余 16 个样本不纳入此比较 | ENA 的 19 条 run 元数据中匹配三条。压缩 FASTQ 分别为 741,777,185、929,665,341、477,492,118 字节，合计 2.149 GB。样本登记为 sacCer3 (R64)。官方表的计数粒度不足以单凭文件名确认为位点数据。尚未评估可用位点数、实际处理耗时及临时盘峰值。[GEO](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE109734) · [ENA](https://www.ebi.ac.uk/ena/browser/view/PRJNA431807) |
+| 备选 | GSE269238 / PRJNA1120791；YPS1009 整倍体对数期 GSM8309143、GSM8309147 | 同物种、另一遗传背景；两个生物学重复。适合讨论额外的菌株变化 | GEO 有原始 SRA 与八个样本的注册资料。两个 BioSample 为 SAMN41708606、SAMN41708602。需明确不同菌株的转录本映射，保留为独立备选。[GEO](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE269238) |
+| 暂留作资源目录 | RPFdb v3.0 与 RiboDecode v3 | 发现研究、定位元数据 | 数据目录中的条目可能来自同一研究或同一原始样本。直接把全部条目合并无法回答这项复制问题。 |
+
+**建议的主要问题。** 在一个新的酵母研究中，允许使用部分目标研究的测量标签校准时，冻结的位置预测在不参与校准的基因上，是否稳定优于只利用同样校准标签估出的常数？三个源模型、位置预测定义及原 E1 筛选规则在分析前固定。只用未锚定位置预测作主比较，以便不依赖对目标基因预测的再次居中。锚定结果及零目标标签的原始预测另作描述。研究之间可以共享酵母基因；这个方案检验新研究，不能证明新蛋白或新基因家族泛化。
+
+**建议估计量和判据。** 以稳定的酵母基因 ID 分配一次校准和评价集合，建议固定 1:1；同一基因的全部实验重复放在同侧。每个重复分别用校准侧估计常数及仿射参数。三个重复在共同合格的评价基因上分别计算“同集常数 TB-MSE 减仿射 TB-MSE”，三个模型种子等权。以每个重复等权的平均差为主效应，同时披露各重复原始合格基因数、交集数和排除数。每次配对重采样整条基因并保留全套种子与重复，报告 20,000 次重采样的 95% 区间及各重复方向。区间仅条件于这一个研究与三个既有重复；共同支持集合以外的弱覆盖基因另报覆盖，不能外推。
+
+建议将“方向得到外部重复”定义为主效应区间下界大于零且三个重复各自的点估计为正。同时报告绝对误差差、相对常数的百分比与获益基因比例。区间跨零或有重复反向则登记为外部证据不一致。此规则只回答可重复性。若目标还包括决策价值，则需由使用方在看结果前说明误差变化会影响哪项使用决策，再设定最低有用差值；0.13% 是开发结果，不宜作为验收线。如果数据只支持基因总量，或同一 run 已用于开发/保留作最终评估，则应在打开结局前解决资格问题，并记录换用备选的理由。
+
+**仍需讨论的选择。** 建议本轮使用 GSE109734，以有目标校准标签、同集最优常数为主对照，只对外部可重复性作正式判决。若改问零目标标签部署，需要把参数完全从开发研究迁出，并给常数同等的信息预算。两种协议的论文结论不同。本轮仅完成公开元数据查验；服务器仓库的已跟踪 configs 与 docs/handover 中未检出两个新 Series 编号，这不能排除 sample alias、第三方预训练或独立保留清单中的重叠。未核实用途前，候选状态仍为待定。
