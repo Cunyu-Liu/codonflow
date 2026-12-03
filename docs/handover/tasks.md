@@ -35,7 +35,7 @@ G0 closeout v3 SHA 为 `93928d6b6c2599d7e18e59896863f4b3bea91b3e034f64538631d395
 - [x] 取得 Goodman2013 官方 construct-level raw 并记录核心谱系：官方 CSV SHA `a03071027b8c0008d07fb7737de0a7d51765c6cff25bc86e93465a6253c7c33a`，14234 行、75 列、137 Gene、4817 exact CDS、280 条 leader、33 nt N 端片段、8439 条 SetGood；clean SHA `ce64f2caa9633fefae840e220d36b6360946d39b9253adc56f3ef297b9ab9c82`。该勾选不扩展为全长 CDS、天然 UTR 或 protein OOD 资格。
 - [x] 完成 Tunney 候选审计：5894 transcripts、2920075 codon rows；report SHA `9fecfb838762950b2545f6db4fb0d6ba4ab92cc9483aad20c33cd1f0d8abf9b9`，clean SHA `238d9997f6449763bed69a4ba806b74ea0f77b95ee526cb6dff61fe9ce1b7a6e`，独立复核 24/24。合并 lane 为非独立重复，采用 A-site/RSEM 加权；不把候选审计完成写成最终研究 OOD。
 - [x] 纠正 Lareau 状态：`GSE58321` 已出现于 RK03/RK05，不再称“未读候选”，不得作为最终研究 OOD；该勾选仅表示旧状态纠正，不表示新增 raw 或完整 QC。
-- [x] 另定一个未读 Ribo 研究作最终研究 OOD；Mohammad/Subtelny 仅作已观察开发，Lareau 也不得重新冒充未读研究。最终研究在划分、校准和评价协议冻结前不得读取结局；资格与冻结状态已由 G0 closeout v3 验收，本登记不展开研究结局。
+- [ ] 为原项目的最终研究 OOD 锁定具体未读研究、样本编号与划分。G0 v3 验收的是开发数据和基线就绪；八类检查未包含最终研究的样本冻结。Mohammad、Subtelny、Lareau 已观察。独立校准分支选用 GSE109734，须与今后的最终评估隔离。
 - [x] 固定数据用途：Kudla154=GFP 开发；Boël6348=ordinal/非同义辅助；Cambray2018=片段且氨基酸变化辅助；Mordstein=已观察辅助；iCodon=禁用；MAGE functional untouched 与 untouched24=冻结。
 - [x] 按 T1/T2/T3 和起始结构运输、真实功能验证分别判定资格，不再用统一 R1–R7 一刀切；不得改写 RK36/RK42 历史判定。
 
