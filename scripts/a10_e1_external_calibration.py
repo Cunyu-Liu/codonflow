@@ -128,6 +128,17 @@ def evaluate(base, frozen, source_means):
     else:
         cal=torch.stack(stats["unanchored"]["calibration"])
         test=torch.stack(stats["unanchored"]["evaluation"])
+        # These per-gene summaries are sufficient to reproduce the fits and the refitted interval.
+        np.savez_compressed(
+            dst / "primary_gene_moments.npz",
+            calibration=cal.cpu().numpy(),
+            evaluation=test.cpu().numpy(),
+            calibration_genes=np.asarray(gene_names["calibration"]),
+            evaluation_genes=np.asarray(gene_names["evaluation"]),
+            runs=np.asarray(RUNS),
+            seeds=np.asarray(SEEDS),
+            moment_names=np.asarray(["mean_x", "mean_y", "mean_x2", "mean_xy", "mean_y2"]),
+        )
         fit=estimate(cal.mean(0))
         const,model=loss(test,fit)
         delta=const-model
