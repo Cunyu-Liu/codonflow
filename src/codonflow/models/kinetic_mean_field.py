@@ -1088,6 +1088,7 @@ def _newton_state_numpy(
     maxfev,
     normalized,
     linear_diagnostics=None,
+    stagnation_exit=False,
 ):
     length = rates.size + 1
     flux_scale = min(alpha, beta, float(rates.min(initial=math.inf)))
@@ -1141,6 +1142,8 @@ def _newton_state_numpy(
     if not np.all(np.isfinite(residual)):
         raise RuntimeError("Kinetic mean-field Newton initial residual is non-finite")
     merit = float(np.dot(residual, residual))
+    merit_ref = merit
+    reset_iteration = 0
     for iteration in range(maxfev + 1):
         if np.max(np.abs(residual)) <= target_tolerance:
             state = x.copy()
@@ -1184,6 +1187,14 @@ def _newton_state_numpy(
         x = candidate
         residual = candidate_residual
         merit = candidate_merit
+        if stagnation_exit:
+            if merit < merit_ref * 1e-2:
+                merit_ref = merit
+                reset_iteration = iteration + 1
+            elif iteration + 1 - reset_iteration >= 20:
+                raise RuntimeError(
+                    "Kinetic mean-field Newton merit stagnated; exiting phase early"
+                )
     raise RuntimeError(f"Kinetic mean-field Newton solve exceeded maxfev={maxfev}")
 
 
@@ -1196,6 +1207,7 @@ def _transient_state_numpy(
     residual_tolerance,
     root_tolerance=1e-12,
     linear_diagnostics=None,
+    stagnation_exit=False,
 ):
     length = rates.size + 1
 
@@ -1249,6 +1261,7 @@ def _transient_state_numpy(
                 maxfev,
                 normalized=True,
                 linear_diagnostics=linear_diagnostics,
+                stagnation_exit=stagnation_exit,
             )
             return _checked_state(
                 polished, candidate.shape, alpha, rates, beta, residual_tolerance
@@ -1268,6 +1281,7 @@ def _solve_state_numpy(
     residual_tolerance: float,
     maxfev: int,
     linear_diagnostics=None,
+    stagnation_exit=False,
 ) -> tuple[np.ndarray, np.ndarray]:
     length = rates.size + 1
     flux_scale = min(alpha, beta, float(rates.min(initial=math.inf)))
@@ -1300,6 +1314,7 @@ def _solve_state_numpy(
                 maxfev,
                 normalized=normalized,
                 linear_diagnostics=linear_diagnostics,
+                stagnation_exit=stagnation_exit,
             )
             if not normalized:
                 candidate = _newton_state_numpy(
@@ -1312,6 +1327,7 @@ def _solve_state_numpy(
                     maxfev,
                     normalized=True,
                     linear_diagnostics=linear_diagnostics,
+                    stagnation_exit=stagnation_exit,
                 )
             return _checked_state(
                 candidate, initial.shape, alpha, rates, beta, residual_tolerance
@@ -1328,6 +1344,7 @@ def _solve_state_numpy(
             residual_tolerance,
             root_tolerance,
             linear_diagnostics,
+            stagnation_exit=stagnation_exit,
         )
         return _checked_state(
             transient_state,
@@ -1467,6 +1484,552 @@ class _KineticMeanFieldFunction(torch.autograd.Function):
         return grad_alpha, grad_k, grad_beta, None, None, None, None
 
 
+_FAST_FORWARD_SOLVERS = ("cpu", "cuda_batched", "cpu_accelerated")
+
+
+def _fast_forward_layout(alpha, k, lengths, beta):
+    batch_size, max_internal = k.shape
+    max_length = max_internal + 1
+    size = max_length + 1
+    device = alpha.device
+    offsets = max_length - lengths
+    rows = torch.arange(batch_size, device=device)
+    columns = torch.arange(size, device=device)
+    position = columns.unsqueeze(0) - offsets.unsqueeze(1)
+    real = position >= 0
+    rho_real = real & (columns.unsqueeze(0) < max_length)
+    if max_internal > 0:
+        k_at = k.gather(1, position.clamp(0, max_internal - 1))
+        k_prev = k.gather(1, (position - 1).clamp(0, max_internal - 1))
+    else:
+        k_at = k.new_zeros((batch_size, size))
+        k_prev = k_at
+    internal = (position >= 0) & (position < lengths.unsqueeze(1) - 1)
+    kpad = torch.where(internal, k_at, 0.0)
+    all_rates = torch.where(
+        position == 0,
+        alpha.unsqueeze(1),
+        torch.where(
+            position == lengths.unsqueeze(1),
+            beta.unsqueeze(1),
+            torch.where(
+                (position >= 1) & (position < lengths.unsqueeze(1)),
+                k_prev,
+                1.0,
+            ),
+        ),
+    )
+    all_rates = torch.where(real, all_rates, 1.0)
+    k_min = torch.where(internal, k_at, math.inf).amin(dim=1)
+    flux_scale = torch.minimum(torch.minimum(alpha, beta), k_min)
+    inverse_rates = flux_scale.unsqueeze(1) / all_rates
+    return {
+        "alpha": alpha,
+        "beta": beta,
+        "lengths": lengths,
+        "max_length": max_length,
+        "offsets": offsets,
+        "rows": rows,
+        "position": position,
+        "real": real,
+        "rho_real": rho_real,
+        "padding": ~real,
+        "kpad": kpad,
+        "flux_scale": flux_scale,
+        "inverse_rates": inverse_rates,
+    }
+
+
+def _fast_forward_residual(x, layout, normalized):
+    alpha = layout["alpha"]
+    beta = layout["beta"]
+    kpad = layout["kpad"]
+    rows = layout["rows"]
+    offsets = layout["offsets"]
+    real = layout["real"]
+    max_length = layout["max_length"]
+    flux = x[:, -1] * layout["flux_scale"]
+    local = x.new_zeros(x.shape)
+    local[:, 1:max_length] = (
+        kpad[:, : max_length - 1] * x[:, : max_length - 1] * (1.0 - x[:, 1:max_length])
+    )
+    local[rows, offsets] = alpha * (1.0 - x[rows, offsets])
+    local[:, max_length] = beta * x[:, max_length - 1]
+    if normalized:
+        residual = torch.where(real, local / flux.unsqueeze(1) - 1.0, 0.0)
+    else:
+        base = x.new_zeros(x.shape)
+        base[:, 1:max_length] = x[:, : max_length - 1] * (1.0 - x[:, 1:max_length])
+        base[rows, offsets] = 1.0 - x[rows, offsets]
+        base[:, max_length] = x[:, max_length - 1]
+        residual = torch.where(real, base - x[:, -1:] * layout["inverse_rates"], 0.0)
+    return residual, flux
+
+
+def _fast_forward_jacobian(x, residual, flux, layout, normalized):
+    alpha = layout["alpha"]
+    beta = layout["beta"]
+    kpad = layout["kpad"]
+    rows = layout["rows"]
+    offsets = layout["offsets"]
+    real = layout["real"]
+    max_length = layout["max_length"]
+    batch_size = x.shape[0]
+    diagonal = x.new_zeros(x.shape)
+    diagonal[:, 1:max_length] = -kpad[:, : max_length - 1] * x[:, : max_length - 1]
+    lower = x.new_zeros((batch_size, max_length))
+    lower[:, : max_length - 1] = kpad[:, : max_length - 1] * (1.0 - x[:, 1:max_length])
+    if normalized:
+        diagonal = diagonal / flux.unsqueeze(1)
+        diagonal[rows, offsets] = -alpha / flux
+        lower = lower / flux.unsqueeze(1)
+        lower[:, max_length - 1] = beta / flux
+        flux_column = torch.where(real, -(residual + 1.0) / x[:, -1:], 0.0)
+    else:
+        diagonal[:, 1:max_length] = -x[:, : max_length - 1]
+        diagonal[rows, offsets] = -1.0
+        lower[:, : max_length - 1] = torch.where(
+            kpad[:, : max_length - 1] > 0, 1.0 - x[:, 1:max_length], 0.0
+        )
+        lower[:, max_length - 1] = 1.0
+        flux_column = torch.where(real, -layout["inverse_rates"], 0.0)
+    diagonal[:, max_length] = 0.0
+    diagonal = torch.where(layout["padding"], 1.0, diagonal)
+    upper = torch.zeros_like(lower)
+    return lower, diagonal, upper, flux_column
+
+
+def _fast_forward_linear_solve(bands, rhs, residual_tolerance):
+    batch_size = rhs.shape[0]
+    lower, diagonal, upper, flux_column = bands
+    scales = diagonal.abs()
+    scales[:, 1:] = torch.maximum(scales[:, 1:], lower.abs())
+    scales[:, :-1] = torch.maximum(scales[:, :-1], upper.abs())
+    scales = torch.maximum(scales, flux_column.abs())
+    invalid = ~torch.isfinite(scales).all(dim=-1) | (scales <= 0).any(dim=-1)
+    safe_scales = torch.where(scales > 0, scales, 1.0)
+    scaled_bands = (
+        lower / safe_scales[:, 1:],
+        diagonal / safe_scales,
+        upper / safe_scales[:, :-1],
+        flux_column / safe_scales,
+    )
+    scaled_rhs = rhs / safe_scales
+    details = {
+        "rank_one_denominator": rhs.new_full((batch_size,), float("nan")),
+        "refinement_steps": torch.zeros(batch_size, dtype=torch.int64, device=rhs.device),
+        "qr_fallback": torch.zeros(batch_size, dtype=torch.bool, device=rhs.device),
+    }
+    failed = invalid.clone()
+    try:
+        from codonflow.models import kinetic_banded_cuda
+
+        step, denominator = kinetic_banded_cuda.rank_one(scaled_bands, scaled_rhs)
+    except (ImportError, RuntimeError):
+        return None, torch.ones_like(failed), details
+    details["rank_one_denominator"] = denominator.detach().clone()
+
+    def recovery_of(solution):
+        recovery = _banded_matvec_torch(scaled_bands, solution) - scaled_rhs
+        denominator = _banded_matvec_torch(
+            tuple(value.abs() for value in scaled_bands), solution.abs()
+        ) + scaled_rhs.abs()
+        relative = torch.where(
+            denominator > 0, recovery.abs() / denominator, recovery.abs()
+        )
+        return recovery, relative.amax(dim=-1)
+
+    recovery, reported = recovery_of(step)
+    denominator_safe = (
+        torch.isfinite(denominator)
+        & (denominator.abs() > _RANK_ONE_DENOMINATOR_TOLERANCE)
+    )
+    ok = (
+        ~invalid
+        & torch.isfinite(step).all(dim=-1)
+        & torch.isfinite(reported)
+        & (reported <= residual_tolerance)
+        & denominator_safe
+    )
+    refinement_steps = 0
+    while not bool(ok.all()) and refinement_steps < _LINEAR_REFINEMENT_STEPS:
+        active = ~ok & ~invalid & torch.isfinite(reported) & denominator_safe
+        if not bool(active.any()):
+            break
+        try:
+            correction, correction_denominator = kinetic_banded_cuda.rank_one(
+                scaled_bands, recovery
+            )
+        except (ImportError, RuntimeError):
+            failed |= ~ok
+            return step, failed, details
+        usable = (
+            active
+            & torch.isfinite(correction).all(dim=-1)
+            & (correction_denominator.abs() > _RANK_ONE_DENOMINATOR_TOLERANCE)
+        )
+        step = torch.where(usable.unsqueeze(1), step - correction, step)
+        details["refinement_steps"] += usable.to(torch.int64)
+        denominator_safe = torch.where(
+            usable,
+            correction_denominator.abs() > _RANK_ONE_DENOMINATOR_TOLERANCE,
+            denominator_safe,
+        )
+        recovery, reported = recovery_of(step)
+        ok = (
+            ~invalid
+            & torch.isfinite(step).all(dim=-1)
+            & torch.isfinite(reported)
+            & (reported <= residual_tolerance)
+        )
+        refinement_steps += 1
+
+    if not bool(ok.all()):
+        qr_active = ~ok & ~invalid
+        if bool(qr_active.any()):
+            details["qr_fallback"] |= qr_active
+            try:
+                qr_step = kinetic_banded_cuda.qr(scaled_bands, scaled_rhs)
+            except (ImportError, RuntimeError):
+                failed |= qr_active
+                return step, failed, details
+            _, qr_reported = recovery_of(qr_step)
+            qr_ok = (
+                torch.isfinite(qr_step).all(dim=-1)
+                & torch.isfinite(qr_reported)
+                & (qr_reported <= residual_tolerance)
+            )
+            step = torch.where((qr_active & qr_ok).unsqueeze(1), qr_step, step)
+            recovery, reported = recovery_of(step)
+            ok = (
+                ~invalid
+                & torch.isfinite(step).all(dim=-1)
+                & torch.isfinite(reported)
+                & (reported <= residual_tolerance)
+            )
+            qr_steps = 0
+            while not bool(ok.all()) and qr_steps < _LINEAR_REFINEMENT_STEPS:
+                active = ~ok & qr_active
+                if not bool(active.any()):
+                    break
+                try:
+                    correction = kinetic_banded_cuda.qr(scaled_bands, recovery)
+                except (ImportError, RuntimeError):
+                    failed |= active
+                    return step, failed, details
+                usable = active & torch.isfinite(correction).all(dim=-1)
+                step = torch.where(usable.unsqueeze(1), step - correction, step)
+                details["refinement_steps"] += usable.to(torch.int64)
+                recovery, reported = recovery_of(step)
+                ok = (
+                    ~invalid
+                    & torch.isfinite(step).all(dim=-1)
+                    & torch.isfinite(reported)
+                    & (reported <= residual_tolerance)
+                )
+                qr_steps += 1
+    failed |= ~ok
+    return step, failed, details
+
+
+_FAST_FORWARD_REASON_CODES = {
+    0: "",
+    1: "initial_residual_nonfinite",
+    2: "linear_solver_unavailable",
+    3: "linear_solve_residual",
+    4: "step_nonfinite",
+    5: "line_search",
+    6: "maxfev",
+    7: "phase_a_stagnation",
+}
+
+
+def _fast_forward_newton(
+    layout, x, normalized, active, root_tolerance, residual_tolerance, maxfev
+):
+    batch_size = x.shape[0]
+    max_length = layout["max_length"]
+    rho_real = layout["rho_real"][:, :max_length]
+    target_tolerance = 0.1 * min(root_tolerance, residual_tolerance)
+    x = x.clone()
+    residual, flux = _fast_forward_residual(x, layout, normalized)
+    reason_code = torch.zeros(batch_size, dtype=torch.int64, device=x.device)
+    failed = ~torch.isfinite(residual).all(dim=-1)
+    reason_code = torch.where(failed, 1, reason_code)
+    active = active & ~failed
+    merit = (residual * residual).sum(dim=-1)
+    maxabs = residual.abs().amax(dim=-1)
+    iterations = torch.zeros(batch_size, dtype=torch.int64, device=x.device)
+    den_history = []
+    refine_history = []
+    qr_history = []
+    active_history = []
+    merit_ref = merit.clone()
+    reset_iteration = torch.zeros(batch_size, dtype=torch.int64, device=x.device)
+    for iteration in range(maxfev + 1):
+        converged = active & (maxabs <= target_tolerance)
+        active = active & ~converged
+        if not bool(active.any()):
+            break
+        if iteration == maxfev:
+            break
+        bands = _fast_forward_jacobian(x, residual, flux, layout, normalized)
+        step, linear_failed, info = _fast_forward_linear_solve(
+            bands, -residual, residual_tolerance
+        )
+        active_history.append(active.clone())
+        den_history.append(info["rank_one_denominator"])
+        refine_history.append(info["refinement_steps"])
+        qr_history.append(info["qr_fallback"])
+        if step is None:
+            reason_code = torch.where(active, 2, reason_code)
+            failed |= active
+            active = torch.zeros_like(active)
+            break
+        step_finite = torch.isfinite(step).all(dim=-1)
+        reason_code = torch.where(active & linear_failed, 3, reason_code)
+        reason_code = torch.where(active & ~linear_failed & ~step_finite, 4, reason_code)
+        failed |= active & (linear_failed | ~step_finite)
+        active = active & ~linear_failed & step_finite
+        if not bool(active.any()):
+            break
+        fraction = torch.ones(batch_size, dtype=x.dtype, device=x.device)
+        searching = active.clone()
+        for _ in range(55):
+            if not bool(searching.any()):
+                break
+            candidate = x + fraction.unsqueeze(1) * step
+            rho_candidate = candidate[:, :max_length]
+            physical = (
+                torch.where(
+                    rho_real, (rho_candidate > 0.0) & (rho_candidate < 1.0), True
+                ).all(dim=-1)
+                & (candidate[:, -1] > 0.0)
+                & (candidate[:, -1] < 1.0)
+            )
+            candidate_residual, candidate_flux = _fast_forward_residual(
+                candidate, layout, normalized
+            )
+            candidate_merit = (candidate_residual * candidate_residual).sum(dim=-1)
+            candidate_max = candidate_residual.abs().amax(dim=-1)
+            accept = (
+                searching
+                & physical
+                & torch.isfinite(candidate_residual).all(dim=-1)
+                & ((candidate_merit < merit) | (candidate_max <= target_tolerance))
+            )
+            x = torch.where(accept.unsqueeze(1), candidate, x)
+            residual = torch.where(accept.unsqueeze(1), candidate_residual, residual)
+            flux = torch.where(accept, candidate_flux, flux)
+            merit = torch.where(accept, candidate_merit, merit)
+            maxabs = torch.where(accept, candidate_max, maxabs)
+            iterations += accept.to(torch.int64)
+            searching = searching & ~accept
+            fraction = torch.where(searching, fraction * 0.5, fraction)
+        reason_code = torch.where(searching, 5, reason_code)
+        failed |= searching
+        active = active & ~searching
+        improved = active & (merit < merit_ref * 1e-2)
+        merit_ref = torch.where(improved, merit, merit_ref)
+        reset_iteration = torch.where(improved, iteration + 1, reset_iteration)
+        stagnant = active & (iteration + 1 - reset_iteration >= 20)
+        reason_code = torch.where(stagnant, 7, reason_code)
+        failed |= stagnant
+        active = active & ~stagnant
+    reason_code = torch.where(active & (reason_code == 0), 6, reason_code)
+    success = (
+        ~failed
+        & (maxabs <= target_tolerance)
+        & torch.isfinite(x).all(dim=-1)
+    )
+    linear_details = [[] for _ in range(batch_size)]
+    if den_history:
+        dens = torch.stack(den_history).tolist()
+        refines = torch.stack(refine_history).tolist()
+        qrs = torch.stack(qr_history).tolist()
+        actives = torch.stack(active_history).tolist()
+        for step_index in range(len(dens)):
+            for index in range(batch_size):
+                if actives[step_index][index]:
+                    linear_details[index].append({
+                        "rank_one_denominator": dens[step_index][index],
+                        "refinement_steps": refines[step_index][index],
+                        "qr_fallback": qrs[step_index][index],
+                    })
+    reasons = [_FAST_FORWARD_REASON_CODES[int(code)] for code in reason_code.tolist()]
+    return x, success, iterations, linear_details, reasons
+
+
+def _solve_state_batch_fast_cuda(
+    alpha, k, lengths, beta, root_tolerance, residual_tolerance, maxfev, diagnostics
+):
+    layout = _fast_forward_layout(alpha, k, lengths, beta)
+    batch_size = alpha.numel()
+    max_length = layout["max_length"]
+    rows = layout["rows"]
+    offsets = layout["offsets"]
+    rho_real = layout["rho_real"]
+    flux_scale = layout["flux_scale"]
+    lengths_list = lengths.tolist()
+    single = lengths == 1
+
+    half = alpha.new_zeros((batch_size, max_length + 1))
+    half[:, :max_length] = torch.where(rho_real[:, :max_length], 0.5, 0.0)
+    half[:, -1] = 0.5
+    x_a, success_a, iterations_a, details_a, reasons_a = _fast_forward_newton(
+        layout, half, True, ~single, root_tolerance, residual_tolerance, maxfev
+    )
+
+    need_b = ~success_a & ~single
+    x_b = half
+    success_b = torch.zeros_like(success_a)
+    iterations_b = torch.zeros_like(iterations_a)
+    details_b = [[] for _ in range(batch_size)]
+    reasons_b = ["" for _ in range(batch_size)]
+    if bool(need_b.any()):
+        initial_flux = flux_scale / 4.0
+        start = 1.0 - initial_flux / alpha
+        stop = initial_flux / beta
+        fraction = layout["position"].clamp(min=0).to(alpha.dtype) / (
+            (lengths - 1).clamp(min=1).unsqueeze(1)
+        )
+        linear = alpha.new_zeros((batch_size, max_length + 1))
+        linear[:, :max_length] = torch.where(
+            rho_real[:, :max_length],
+            start.unsqueeze(1) + (stop - start).unsqueeze(1) * fraction[:, :max_length],
+            0.0,
+        )
+        linear[:, -1] = 0.25
+        x_b, success_b, iterations_b, details_b, reasons_b = _fast_forward_newton(
+            layout, linear, False, need_b, root_tolerance, residual_tolerance, maxfev
+        )
+        x_b, success_polish, iterations_polish, details_polish, reasons_polish = (
+            _fast_forward_newton(
+                layout, x_b, True, success_b, root_tolerance, residual_tolerance, maxfev
+            )
+        )
+        reasons_b = [
+            first or second for first, second in zip(reasons_b, reasons_polish)
+        ]
+        success_b = success_b & success_polish
+        iterations_b = iterations_b + iterations_polish
+        details_b = [
+            first + second for first, second in zip(details_b, details_polish)
+        ]
+
+    x = torch.where(success_a.unsqueeze(1), x_a, x_b)
+    success = success_a | success_b
+    iterations = iterations_a + iterations_b
+    all_details = [first + second for first, second in zip(details_a, details_b)]
+    reasons = [
+        first if bool(success_a[index]) else (second or "phase_b")
+        for index, (first, second) in enumerate(zip(reasons_a, reasons_b))
+    ]
+    if bool(single.any()):
+        single_rows = single.nonzero(as_tuple=False).flatten()
+        rho_closed = alpha[single_rows] / (alpha[single_rows] + beta[single_rows])
+        flux_closed = alpha[single_rows] * beta[single_rows] / (
+            alpha[single_rows] + beta[single_rows]
+        )
+        x[single_rows, offsets[single_rows]] = rho_closed
+        x[single_rows, -1] = flux_closed / flux_scale[single_rows]
+        success = success | single
+        for index in single_rows.tolist():
+            reasons[index] = ""
+
+    states = x.detach().cpu().numpy()
+    alpha_numpy = alpha.detach().cpu().numpy()
+    k_numpy = k.detach().cpu().numpy()
+    beta_numpy = beta.detach().cpu().numpy()
+    flux_scale_numpy = flux_scale.detach().cpu().numpy()
+    success_list = success.tolist()
+    rho_tensor = alpha.new_zeros((batch_size, max_length))
+    flux_tensor = alpha.new_zeros(batch_size)
+    residual_tensor = alpha.new_zeros((batch_size, max_length + 1))
+    cpu_fallback = torch.zeros(batch_size, dtype=torch.bool, device=alpha.device)
+    condition_numbers = []
+    condition_failed = torch.zeros(batch_size, dtype=torch.bool, device=alpha.device)
+    linear_details = []
+    for index, length in enumerate(lengths_list):
+        offset = max_length - length
+        sample_alpha = float(alpha_numpy[index])
+        sample_k = k_numpy[index, : length - 1]
+        sample_beta = float(beta_numpy[index])
+        state = None
+        if success_list[index]:
+            candidate = states[index, offset:].copy()
+            candidate[-1] *= flux_scale_numpy[index]
+            try:
+                state, residual = _checked_state(
+                    candidate,
+                    (length + 1,),
+                    sample_alpha,
+                    sample_k,
+                    sample_beta,
+                    residual_tolerance,
+                )
+            except RuntimeError:
+                state = None
+                reasons[index] = "checked_state"
+        if state is None:
+            cpu_fallback[index] = True
+            sample_details = []
+            try:
+                state, residual = _solve_state_numpy(
+                    sample_alpha,
+                    sample_k,
+                    sample_beta,
+                    root_tolerance,
+                    residual_tolerance,
+                    maxfev,
+                    sample_details,
+                    stagnation_exit=True,
+                )
+            except RuntimeError as error:
+                raise RuntimeError(
+                    f"Kinetic mean-field batch sample {index} failed: {error}"
+                ) from error
+            linear_details.append(sample_details)
+        else:
+            linear_details.append(all_details[index])
+        rho_tensor[index, :length] = alpha.new_tensor(state[:-1])
+        flux_tensor[index] = float(state[-1])
+        residual_tensor[index, : length + 1] = alpha.new_tensor(residual)
+        if diagnostics is not None:
+            try:
+                condition_numbers.append(
+                    _jacobian_condition_number(state, sample_alpha, sample_k, sample_beta)
+                )
+            except RuntimeError:
+                condition_numbers.append(float("inf"))
+                condition_failed[index] = True
+
+    if diagnostics is not None:
+        diagnostics["jacobian_condition_number"] = alpha.new_tensor(condition_numbers)
+        diagnostics["backward_recovery_residual"] = alpha.new_full(
+            (batch_size,), float("nan")
+        )
+        diagnostics["backward_refinement_steps"] = alpha.new_zeros(
+            batch_size, dtype=torch.int64
+        )
+        diagnostics["backward_qr_fallback"] = alpha.new_zeros(
+            batch_size, dtype=torch.bool
+        )
+    _record_solver_diagnostics(diagnostics, alpha, linear_details)
+    if diagnostics is not None:
+        gpu_used = bool((~cpu_fallback).any())
+        diagnostics["forward_device"] = "cuda" if gpu_used else "cpu"
+        diagnostics["forward_linear_solver"] = (
+            "triton_pivoted_banded_sherman_morrison_givens_qr_with_strict_cpu_fallback"
+        )
+        diagnostics["forward_cpu_path_explicit"] = not gpu_used
+        diagnostics["forward_cpu_fallback"] = cpu_fallback
+        diagnostics["forward_newton_iterations"] = iterations
+        diagnostics["forward_failure_reason"] = reasons
+        diagnostics["forward_condition_estimation_failed"] = condition_failed
+    return rho_tensor, flux_tensor, residual_tensor
+
+
 class _KineticMeanFieldBatchFunction(torch.autograd.Function):
     @staticmethod
     def forward(
@@ -1579,6 +2142,84 @@ class _KineticMeanFieldBatchFunction(torch.autograd.Function):
         return grad_alpha, grad_k, None, grad_beta, None, None, None, None
 
 
+class _KineticMeanFieldBatchAcceleratedFunction(_KineticMeanFieldBatchFunction):
+    @staticmethod
+    def forward(
+        ctx, alpha, k, lengths, beta, root_tolerance, residual_tolerance, maxfev, diagnostics
+    ):
+        batch_size, max_internal = k.shape
+        max_length = max_internal + 1
+        rho_tensor = alpha.new_zeros((batch_size, max_length))
+        flux_tensor = alpha.new_zeros(batch_size)
+        residual_tensor = alpha.new_zeros((batch_size, max_length + 1))
+        alpha_numpy = alpha.detach().cpu().numpy()
+        k_numpy = k.detach().cpu().numpy()
+        beta_numpy = beta.detach().cpu().numpy()
+        lengths_list = lengths.detach().cpu().tolist()
+        condition_numbers = []
+        all_linear_details = []
+        for index, length in enumerate(lengths_list):
+            sample_alpha = float(alpha_numpy[index])
+            sample_k = k_numpy[index, : length - 1]
+            sample_beta = float(beta_numpy[index])
+            linear_details = []
+            all_linear_details.append(linear_details)
+            try:
+                state, residual = _solve_state_numpy(
+                    sample_alpha,
+                    sample_k,
+                    sample_beta,
+                    root_tolerance,
+                    residual_tolerance,
+                    maxfev,
+                    linear_details,
+                    stagnation_exit=True,
+                )
+            except RuntimeError as error:
+                raise RuntimeError(
+                    f"Kinetic mean-field batch sample {index} failed: {error}"
+                ) from error
+            rho_tensor[index, :length] = alpha.new_tensor(state[:-1])
+            flux_tensor[index] = float(state[-1])
+            residual_tensor[index, : length + 1] = alpha.new_tensor(residual)
+            if diagnostics is not None:
+                condition_numbers.append(
+                    _jacobian_condition_number(state, sample_alpha, sample_k, sample_beta)
+                )
+        if diagnostics is not None:
+            diagnostics["jacobian_condition_number"] = alpha.new_tensor(condition_numbers)
+            diagnostics["backward_recovery_residual"] = alpha.new_full(
+                (batch_size,), float("nan")
+            )
+            diagnostics["backward_refinement_steps"] = alpha.new_zeros(
+                batch_size, dtype=torch.int64
+            )
+            diagnostics["backward_qr_fallback"] = alpha.new_zeros(
+                batch_size, dtype=torch.bool
+            )
+        _record_solver_diagnostics(diagnostics, alpha, all_linear_details)
+        ctx.save_for_backward(alpha, k, lengths, beta, rho_tensor)
+        ctx.residual_tolerance = residual_tolerance
+        ctx.diagnostics = diagnostics
+        ctx.mark_non_differentiable(residual_tensor)
+        return rho_tensor, flux_tensor, residual_tensor
+
+
+class _KineticMeanFieldBatchFastForwardFunction(_KineticMeanFieldBatchFunction):
+    @staticmethod
+    def forward(
+        ctx, alpha, k, lengths, beta, root_tolerance, residual_tolerance, maxfev, diagnostics
+    ):
+        rho_tensor, flux_tensor, residual_tensor = _solve_state_batch_fast_cuda(
+            alpha, k, lengths, beta, root_tolerance, residual_tolerance, maxfev, diagnostics
+        )
+        ctx.save_for_backward(alpha, k, lengths, beta, rho_tensor)
+        ctx.residual_tolerance = residual_tolerance
+        ctx.diagnostics = diagnostics
+        ctx.mark_non_differentiable(residual_tensor)
+        return rho_tensor, flux_tensor, residual_tensor
+
+
 def solve_kinetic_mean_field(
     alpha,
     k,
@@ -1629,6 +2270,7 @@ def solve_kinetic_mean_field_batch(
     residual_tolerance: float = 1e-10,
     maxfev: int = 1000,
     return_diagnostics: bool = False,
+    forward_solver: str = "cpu",
 ):
     """Solve a padded batch and return ``rho, J, residual / J``.
 
@@ -1639,21 +2281,58 @@ def solve_kinetic_mean_field_batch(
     padding. Valid internal rates must be finite and strictly positive, while
     padding may be zero but must be finite.
 
-    Each forward sample is solved independently by the same strict CPU banded
-    Newton/banded-transient solve as :func:`solve_kinetic_mean_field`.
+    With the default ``forward_solver="cpu"``, each forward sample is solved
+    independently by the same strict CPU banded Newton/banded-transient solve as
+    :func:`solve_kinetic_mean_field`. ``forward_solver="cpu_accelerated"`` uses
+    the identical strict CPU solve but enables a stagnation early-exit in each
+    Newton phase (20 iterations without a 100x merit reduction), skipping wasted
+    plateau iterations before the flux-scaled phase or the banded transient
+    fallback. It changes only the iteration path: the solved equations, physical
+    bounds, implicit gradients, fail-closed contract and the ``1e-10`` acceptance
+    gate are unchanged, and samples resolved by the flux-scaled/transient phase
+    return bitwise-identical states. This is the minimal viable acceleration for
+    the stiff-sample plateau bottleneck; it does not accelerate the transient
+    (LSODA) integration itself. ``forward_solver="cuda_batched"`` opts into
+    a mathematically equivalent batched CUDA forward: the same normalized and
+    flux-scaled Newton formulations, line search, physical bounds, and
+    ``maxfev`` contract run over left-identity-padded samples with the pivoted
+    Triton banded Sherman-Morrison/Givens-QR linear algebra, and every returned
+    state still passes the identical strict CPU ``_checked_state`` gate
+    (normalized residual ``<= residual_tolerance``, densities in ``[0, 1]``,
+    positive flux). Samples that fail the batched path fall back to the strict
+    CPU solve per sample; unresolved samples raise instead of returning an
+    unconverged result. For efficiency the normalized first phase exits early
+    into the flux-scaled phase when its merit stagnates (20 iterations without
+    a 100x reduction), and the flux-scaled phase uses the same stagnation exit
+    before the strict CPU fallback; this changes only the iteration path, never
+    the solved equations or the strict acceptance gate. This option requires CUDA tensors
+    and never relaxes the residual tolerance.
+
     Gradients for ``rho`` and ``J`` use one O(BL)-storage batched implicit solve over
     left-identity-padded tridiagonal-plus-rank-one Jacobians on the input device.
     Gradients through ``lengths`` and the normalized residual are not defined.
     ``return_diagnostics=True`` adds per-sample Jacobian condition estimates,
     forward/backward solver paths, rank-one denominators, backward recovery residuals,
-    refinement counts, and QR fallback statuses. Tensor diagnostics are on the
-    requested device. Recovery residuals are NaN until backward runs and are always checked against
-    ``residual_tolerance``, including for legacy three-output calls.
+    refinement counts, and QR fallback statuses; the CUDA forward additionally
+    reports ``forward_cpu_fallback`` and ``forward_newton_iterations``. Tensor
+    diagnostics are on the requested device. Recovery residuals are NaN until
+    backward runs and are always checked against ``residual_tolerance``,
+    including for legacy three-output calls.
     """
     alpha, k, lengths, beta = _validate_batch_inputs(alpha, k, lengths, beta)
     _validate_solver_controls(root_tolerance, residual_tolerance, maxfev)
+    if forward_solver not in _FAST_FORWARD_SOLVERS:
+        raise ValueError("forward_solver must be 'cpu', 'cuda_batched', or 'cpu_accelerated'")
+    if forward_solver == "cuda_batched" and alpha.device.type != "cuda":
+        raise ValueError("forward_solver='cuda_batched' requires CUDA tensors")
     diagnostics = {} if return_diagnostics else None
-    outputs = _KineticMeanFieldBatchFunction.apply(
+    if forward_solver == "cuda_batched":
+        function = _KineticMeanFieldBatchFastForwardFunction
+    elif forward_solver == "cpu_accelerated":
+        function = _KineticMeanFieldBatchAcceleratedFunction
+    else:
+        function = _KineticMeanFieldBatchFunction
+    outputs = function.apply(
         alpha, k, lengths, beta, root_tolerance, residual_tolerance, maxfev, diagnostics
     )
     if return_diagnostics:

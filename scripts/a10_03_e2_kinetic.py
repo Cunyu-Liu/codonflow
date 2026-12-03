@@ -456,7 +456,7 @@ def forward_arm(model, arm, packed, model_config, capture=None):
     if capture is not None:
         capture.update({"rates": rates, "alpha": alpha, "k": k, "beta": beta})
     solver = _require_batch_solver()
-    rho, flux, residual = solver(alpha=alpha, k=k, beta=beta, lengths=lengths)
+    rho, flux, residual = solver(alpha=alpha, k=k, beta=beta, lengths=lengths, forward_solver="cpu_accelerated")
     if capture is not None:
         capture.update({"rho": rho, "J": flux, "flux": flux, "residual": residual})
     expected_shapes = (rates.shape, (len(lengths),), (len(lengths), rates.shape[1] + 1))
