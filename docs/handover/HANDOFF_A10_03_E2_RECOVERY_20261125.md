@@ -1,10 +1,11 @@
 # HANDOFF A10-03：E2 历史失败、release 工程验收与 w21 OOM 收束
 
-- 文档日期：2026-11-25；最近复核：2026-11-27（v15 四个 independent shards 只读阶段验收与 12-worker temporary 持续运行快照）；2026-12-03（teams 恢复、永久迁移与 v16 主动收束，见第 12 节）
+- 文档日期：2026-11-25；最近复核：2026-11-27（v15 四个 independent shards 只读阶段验收与 12-worker temporary 持续运行快照）；2026-12-03（teams 恢复、永久迁移与 v16 主动收束，见第 12 节；v17 生产恢复与 fastforward 独立审查，见第 13 节）
 - 失败事件日期：2026-11-24（v7）；2026-11-25（v8）；2026-11-26（v10/w23/w21/v11/v12/v13）；v13 已于 2026-11-26 22:36:45+08:00 退出 1，最终无完成摘要
 - 阶段：A10-03 / E2
 - 状态：**v7、v8、v10/w23/w21、v11/v12/v13 历史 fail-closed 不删除。v13 使用启动时代码祖先 `40603527afa3ee2275166b4293234cdd48a9e38c`，运行 13321.0843 s 后在 position/epoch890 OOM、退出 1；2 个成功 cache shard 加 1 个 OOM 失败 shard 共 3 个终止 shard，无完成摘要。独立 verifier 当前证据基线为 `cac91df1468b0e01b4e619a5ca9f57e4b242896d`：全量 952 passed/1 failed/1 skipped/5 subtests，唯一失败为共享 GPU synthetic 多 worker OOM；干净 checkout 的 1/2-worker synthetic 各 27/27 shards、verifier 各 28/28 checks，manifest SHA `e34cba…`。受控真实 CUDA A/B 已定位为 output-gradient hook 闭包逐 batch 保留 CUDA 张量，本轮未修改生产代码、protocol、Gate 或 v13 artifacts；E2/H2/G1 未完成、未裁决且未通过。**
 - **2026-11-27 当前权威更新：v14 恢复代码为 `fe11a241…`，hook 修复定向测试独立复跑为 31 passed；本轮登记时 memory 工作树 `/home/codonflow-a10-e2-memory` HEAD 为 `3ba302dfcab8dd250409bcf1b514c415a5b3f9f9`。v13 复用 oracle 严格只有 2 个成功 independent shard（outer0/1）。三臂 1000-step 无显式 GC soak 均完成并有界，kinetic 峰值约 100.58 MB、后半程下降，未见持续线性增长。outer0 正式 replay 结构完整但有 547 个字段不一致，science SHA 由 `cc3a19a7…` 变为 `d8b4817d…`，逐位不等价，按合同拒绝复用；outer1 未重放，旧 cache 不变。v14 已从全新空 cache 启动，输出 `kinetic_development_v14`，cache `kinetic_development_v14_from_scratch_shard_cache`，producer PID `4176767`，4 workers，cache hits 预期 0，不是 2 或 3；登记时未见 OOM，warnings 保留，尚无完成摘要。E2/H2/G1 仍未完成、未裁决且未通过。**
+- **2026-12-03 v17 当前权威更新：fastforward 独立审查确证默认路径逐位不变（三进程探针 6/6 案例含梯度逐位一致）、`cpu_accelerated` 停滞早停在真实样本产生非逐位稳态尾差（本轮实测 real_longest4 最大 rho 差 5.55e-16，报告 v2 约 1e-14），且 mean-field 文件 SHA 变为 `355aa9c9…`，与 17 个 baseline shards 的五字段 bitwise identity 复用合同冲突，故 v17 未启用加速，该组合被明确阻断。v17 已于 2026-12-03 17:52:27+08:00 从 capture 干净工作树（HEAD `63b54aae…`，生产代码祖先 `911390cb…`，五文件 SHA 与冻结 identity 逐位一致）真实启动：输出 `kinetic_development_v17`、cache `kinetic_development_v17_shard_cache` 均在 teams `a10/e2/` 正式目录；17 个迁移 baseline shards 经源/副本双重 `load_shard` 校验后复制播种，预期 17 hits/10 misses（9 kinetic＋1 position）；producer PID `2090239`、`--max-workers 9`、`CUDA_LAUNCH_BLOCKING=1`，冻结默认 arm quotas 为 kinetic=4/independent=8/position=8，实际并发 5 workers（4 kinetic＋1 position）。17:55:19 初始快照：producer 存活、0 新完成 shard、无 summary/predictions/parallel/curves/exit code，warnings 保留。kinetic 臂为已知瓶颈（v15/v16 均 0 kinetic 完成），不预写完成或成功；E2/H2/G1 仍未完成、未裁决且未通过。详见第 13 节。**
 - 本文只登记已核实的失败、恢复与数值验证事实及后续验收边界，不预写训练或科学成功。
 
 ## 1. v7 已核实的退出事实（不可变历史）
@@ -290,3 +291,35 @@ PYTHONPATH=src:. /root/miniconda3/envs/codonflow/bin/python scripts/a10_03_verif
 
 - capture 工作树 HEAD 仍为文档提交 `63b54aae879753f4d624ddc682f3f73350458e40`（生产启动代码祖先 `911390cbe589d46d093dec37883269242570a19e`），本轮未修改生产代码、protocol、统计、Gate 或 `1e-10`；GitHub `a8-rk` 推送前 HEAD 为 `1ce6f4aca7a6d30212fe9e5461e9293c2e248346`。
 - **E2/H2/G1 未完成、未裁决且未通过**；0 kinetic shard 意味着流守恒臂没有任何完整 outer 结果，17 个 baseline shard 只支持工程与训练记录验收。原 v15 IMA 根因仍未闭合，四问门槛与 2026-11-29 owner 战略边界不变；untouched24/MAGE functional untouched 及派生文件继续禁读。v1–v16 全部失败历史保留，不覆盖旧产物；后续任何重启须另行授权并按第 7 节合同执行。
+## 13. 2026-12-03：fastforward 独立审查、复用/早停风险裁决与 v17 生产恢复
+
+### 13.1 fastforward 工程证据（他轮产出，本轮只读审查）
+
+- fastforward 工作树 `/home/codonflow-a10-e2-fastforward` 基于 capture `63b54aae879753f4d624ddc682f3f73350458e40`（detached），唯一已跟踪修改为 `src/codonflow/models/kinetic_mean_field.py`（修改后 SHA `355aa9c9e4817ef868238ec29d8ecebff78b5b9ede11e0e8a312e41966011cc1`），未 commit、未 push；证据在 teams `kinetic_fastforward_v1/` 与 `kinetic_fastforward_v2/`（v1 保留不覆盖）。v2 patch SHA `a4da742732a3210f93d8a5dc150f212344c7cb7fbae1e400b0296d3b1019f1da`，protocol SHA 仍 `3c4b9a3b…`。
+- v1 结论：批量 GPU Newton forward 数学等价、fail-closed，但 benign batch 固定 GPU 开销慢于毫秒级 CPU，净加速不成立。v2 新增 opt-in `stagnation_exit=False` 参数（某 Newton 相位连续 20 步 merit 无 100× 下降即 raise 转下一相位/LSODA）与 `forward_solver="cpu_accelerated"`（纯 CPU 逐样本启用早停）、`forward_solver="cuda_batched"`（v1 GPU 批量＋严格 CPU 回退，回退也启用早停）。默认 `forward_solver="cpu"` 且 `stagnation_exit=False` 时代码路径为纯 no-op。
+- 他轮报告主张：82 项定向测试通过；合成 stiff 样本逐位一致；真实 batch 非逐位（约 1e-14 尾差），normalized residual 仍 ≤1e-10；真实 longest32 2.52×、random32 3.38×；`cuda_batched` 不推荐（benign 0.58×、stiff 回退场景被 GPU 尝试开销抵消）；LSODA 主导的超长 stiff 样本（约 83 s）无法被停滞早停加速。
+
+### 13.2 本轮独立审查结论与风险裁决
+
+- **定向测试独立复跑**：在 fastforward 工作树复跑 `test_kinetic_mean_field_fastforward.py`＋`test_kinetic_mean_field.py`＋`test_kinetic_mean_field_batch.py`＋`test_kinetic_mean_field_banded.py`，实测 **82 passed、4 warnings、97.25 s**，4 个 warning 均既有。
+- **独立三进程等价探针**（不导入他轮 bench 结论；脚本、逐配置 NPZ/meta 与日志在 `kinetic_v17_recovery_v1/`）：capture 默认、fastforward 默认、fastforward `cpu_accelerated` 三配置各在独立进程求解同一 6 案例（benign const257×8、stiff plateau128、stiff1025、mixed 1521/257/65/2/1、真实开发样本 longest4、random8；真实样本经生产 `parse_raw_matrix` SHA 校验与初始 kinetic 模型速率，未读 untouched），比较 rho/flux/residual 及 alpha/k/beta 梯度。结果：**capture 默认 vs fastforward 默认 6/6 案例全部字段逐位一致**；accelerated vs 默认 5/6 逐位，`real_longest4` 最大 rho 差 **5.551115123125783e-16**；三配置全部案例 normalized residual ≤1e-10。报告 `independent_equivalence_report_v1.json` SHA `a42ba2c16b2bad947c03c688525b8ab69134ddf33bf9978463de40f32689dfd5`。
+- **默认路径逐位不变：确证**（代码审查＋探针）。但“文件逐位不变”不成立：opt-in 代码仍改变 `kinetic_mean_field.py` 的文件 SHA。
+- **停滞早停是否可能改变最终稳态：可能（浮点尾差层面已实测）**。早停只缩短迭代路径，验收门 `_checked_state`（normalized residual ≤1e-10、密度 (0,1)、正通量）不变，故返回态仍是合格稳态；但相位 A“慢启动晚收敛”样本被提前转入相位 B/LSODA 后，可收敛到浮点尾差不同的同一根（本轮 5.55e-16、他轮约 1e-14），理论上不排除不同收敛路径。该尾差可经训练传播为 ULP 级 loss 差，原则上可能翻转离散早停/选择，未见实例但无保证。**训练早停（validation plateau、patience25、rung last state 恢复）是冻结 protocol 语义，fastforward patch 未触碰**；producer 对 `selected_candidates_stop_only_on_validation_plateau` 与 `resume_from_rung_last_state` 的启动校验不变。
+- **baseline 复用合同严格性：确证**。`load_shard` 重算 NPZ SHA256 与 sidecar 比对、schema＋五字段 identity 字典全等、metadata spec 与 payload spec 双重校验，任一不符 raise（fail-closed）；spawn worker 启动时重算 `source_identity` 并与 parent 启动 identity 全等比对；`save_shard` 拒绝覆盖既有文件。五字段 identity 按文件内容 SHA 计算，**任何 mean-field 文件改动（含默认关闭的 opt-in）都会使全部 17 个 baseline shards 命中即拒绝**。
+- **阻断裁决**：`cpu_accelerated`（或 `cuda_batched`）与 17-shard 复用**不可同时成立**。v17 生产不启用任何加速；若未来要启用加速生产，只能全新空 cache 从头训练，或另行授权严格的逐字段 replay 复用合同（v14 先例：547 字段不一致即拒绝），并须 owner 决策，本轮不预写。加速证据仅登记为工程资产，不构成 E2/H2/G1 证据。
+- **arm quotas 标号纠偏**：parallel implementation `425d5eaa…` 的 `DEFAULT_ARM_MAX_WORKERS` 实为 **kinetic=4、independent=8、position=8**；v15 launch manifest 与本文第 5.13 节所写“independent/kinetic/position=4/8/8”为标号转置错误。历史产物不追改，以代码与本节为准。
+
+### 13.3 v17 启动事实与初始进度（真实 CUDA，permanent）
+
+- **启动时间 2026-12-03 17:52:27+08:00**。权威工作树 `/home/codonflow-a10-e2-capture`，HEAD `63b54aae879753f4d624ddc682f3f73350458e40`（生产代码祖先 `911390cbe589d46d093dec37883269242570a19e`），`git status --short` 为空；五文件 SHA 实测与冻结 identity 逐位一致：protocol `3c4b9a3b…`、implementation `c26afcc6…`、mean-field `f4805ace…`、banded backend `fdd7881a…`、parallel `425d5eaa…`。本轮未修改任何生产代码、protocol、统计、Gate 或 `1e-10`。
+- **cache 播种**：新目录 `kinetic_development_v17_shard_cache/` 由迁移目录 `migrated_20261203/kinetic_development_v15_from_scratch_shard_cache/` 的 17 个 shard 逐份经生产 `load_shard`（源）校验后复制，副本 SHA 与 sidecar 一致并再次 `load_shard`（目标）通过；**源迁移目录未修改**。报告 `kinetic_v17_recovery_v1/v17_cache_seed_report_v1.json` SHA `a39d2f9e6a6531289af17627cfe5c3a5a35f74044dfe59aa0a18450bf292d60c`。预期 **17 cache hits/10 misses（9 kinetic＋1 position `seed_02_outer_01_position`）**；实际 cache_hits 只能待完整 `parallel.json` 形成后读取。
+- **命令与进程**：launcher `kinetic_development_v17_launcher.sh`（teams），PID `2090237`；producer PID `2090239`，`scripts/a10_03_e2_kinetic.py --device cuda:0 --max-workers 9`，环境 `CUDA_LAUNCH_BLOCKING=1`（沿用 v16 保守 IMA 姿态，原 v15 IMA 根因仍未闭合）与单线程 BLAS 变量。冻结默认 quotas 下 `submit_ready` 实际提交 **4 kinetic＋1 position＝5 workers**（spawn PIDs 2090291/2090294/2090295/2090296/2090297），`--max-workers 9` 仅为上限。
+- **启动前资源审计**：RTX 5090 总 32607 MiB、已用 10367、空闲 21745；外部 GPU 进程 `2055555`（rna-sc-p2 RNA-Sc-300M 训练，9490 MiB）与 `2090026`（rna-sc-p2 remeasure，862 MiB）均非 CodonFlow，未触碰；另核实旧 A7 PID `2071716` 与 rareseq `2107066/2107067` 存在但不发信号。预留 12288 MiB，预算 9457 MiB ≥ 9×911 MiB（每 worker 估计取自 v13 启动实测 5468/6）；实际 quota 并发 5 workers 约 4.1 GiB。teams 可用 792866062336 bytes。
+- **启动 manifest**：`kinetic_development_v17.launch_manifest.json` SHA `0162af59c131044f93941ac88a20ee17b8ca4bf67c93c48dc2331e672465a799`，`storage_class=permanent`、`temporary=false`，登记复用依据、加速阻断裁决与 quota 纠偏。
+- **初始进度快照（17:55:19+08:00）**：producer 存活、5 spawn workers、输出仅 `provenance.json`（SHA 见 observation）与 `splits.json`；cache 17 NPZ/17 sidecar、**0 新完成 shard**；无 `summary.json`、`predictions.npz`、`parallel.json`、`curves.jsonl`、exit code 或 finished；日志保留 numerical recovery RuntimeWarning。observation `kinetic_development_v17_observation_v1.json` SHA `bba527b1c0f0cbd95588338e9238cfa4c8f5b9e02051cda0970337bf93b4fd7b`。快照时整卡已用 29542 MiB、空闲 2570 MiB（外部进程增长所致），共享显存资源风险如实登记；若 OOM/IMA 将按 fail-closed 保留失败证据，不冒充进展。
+- **不预写成功**：kinetic 臂是已知瓶颈（v15 约 30 h、v16 约 4.65 天均 0 kinetic 完成），v17 完成时间未知；启动与初始快照不等于 E2 完成，H2/G1 未裁决且未通过。
+
+### 13.4 登记范围与边界
+
+- 本轮仅更新四份现行文档（本恢复交接、`spec.md`、`tasks.md`、`A10_00_TASK_DATA_BASELINE_CLAIM_MATRIX.md`）的本地、`codonflow-main/docs/handover` 与 memory 镜像，并在独立 docs worktree `/home/codonflow-a10-e2-docs-20261203` 单独提交推送 `a8-rk`。fastforward 工作树、capture 生产代码、迁移 payload、v1–v16 失败产物与其他项目进程均未修改；tmpfs 源仍保留待 owner 决定。
+- untouched24/MAGE functional untouched 及派生文件继续禁读；四问门槛与 2026-11-29 owner 战略边界不变；后续完整产物形成后仍按第 7 节合同执行独立科学复核，G1 无增量即停止动力学主线。
