@@ -1,5 +1,7 @@
 # A10-03/E2 v17 cpu_accelerated 生产整合交接（2026-12-03）
 
+> **2026-12-03 晚后续更新（本交接的 Launch 阻塞状态已被覆盖，历史正文不追改）**：owner 裁决采用本整合版（方案 A）；并发 capture-v17（方案 B，producer `2090239`）已于 18:29:03+08:00 主动停止（身份复核后单次 SIGTERM worker `2090291`，executor fail-closed，wall 2193.1676 s，exit 1，0 新完成 shard，closeout SHA `711a3e78…`，主动停止而非科学失败）。整合版已于 18:29:36+08:00 真实 CUDA 启动：producer `2096367`、launcher `2096366`、`--max-workers 12` 仅为上限、冻结 quotas 下实际 5 spawn workers，`CUDA_LAUNCH_BLOCKING=1` 经 `/proc` 环境核实，预期 17 hits/10 misses；原阻断 manifest 按字节归档为 `kinetic_development_v17_cpu_accelerated.launch_blocked_v1.json`（SHA `4af2926e…`），新 manifest SHA `d112866b…`。测试口径纠偏：上文“37 例全过”不准确——定向 v1 曾 1 failed/26 passed（tampering 测试，提交前修复、原日志保留），本轮审计测试文件新鲜复跑 7 passed（3.10 s）；全量 4 failed 均为共享 GPU CUDA OOM，失败保留、不写成全绿。kinetic 加速臂稳态尾差（5.55e-16）非逐位，不得写成逐位等价；E2/H2/G1 未完成、未裁决且未通过。最终裁决、复用审计证据与启动快照的权威登记见 `HANDOFF_A10_03_E2_RECOVERY_20261125.md` 第 14 节。
+
 ## 状态
 - 整合 commit：`76a59590`（已 push `origin/a8-rk`，rebase 于 docs `37238b6c` 之上）。
 - Release worktree：`/home/codonflow-a10-e2-v17`（detached @ `76a59590`，clean）。
