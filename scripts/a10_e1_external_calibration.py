@@ -65,7 +65,7 @@ def csv_out(path, rows):
         writer.writerows(rows)
 
 
-def evaluate(base, frozen, source_means, study="GSE109734"):
+def evaluate(base, frozen, source_means=None, study="GSE109734"):
     runs = STUDY_RUNS[study]
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA required by protocol")
@@ -74,8 +74,17 @@ def evaluate(base, frozen, source_means, study="GSE109734"):
     dst.mkdir(exist_ok=True)
     with (base/"reference/gene_split.tsv").open() as f:
         split={r["gene"]:r["split"] for r in csv.DictReader(f,delimiter="\t")}
-    models={arm:coefficients(frozen,arm) for arm in ("unanchored","anchored")}
     qc={r:json.loads((base/"logs"/f"{r}.mapping.json").read_text()) for r in runs}
+    frames_pass = all(qc[r]["frame_zero_dominant"] for r in runs)
+    models = {}
+    if frames_pass:
+        models = {arm: coefficients(frozen, arm) for arm in ("unanchored", "anchored")}
+        if source_means is None:
+            means = []
+            for seed in SEEDS:
+                with np.load(frozen / f"source_models_seed{seed}.npz", allow_pickle=False) as archive:
+                    means.append(float(archive["source_train_raw_masked_mean"].item()))
+            source_means = tensor(means)
     eligible_counts={r:0 for r in runs}
     gene_names={"calibration":[],"evaluation":[]}
     stats={a:{"calibration":[],"evaluation":[]} for a in models}
@@ -91,6 +100,8 @@ def evaluate(base, frozen, source_means, study="GSE109734"):
                 continue
             side=split[gene]
             gene_names[side].append(gene)
+            if not frames_pass:
+                continue  # Only coverage is reportable for this study.
             sequence=padded[FLANK:-FLANK]
             codons=[sequence[i:i+3] for i in range(0,len(sequence),3)]
             design=tensor(feature_matrix(codons,"position").toarray())
@@ -124,8 +135,9 @@ def evaluate(base, frozen, source_means, study="GSE109734"):
             "resamples":20000,"bootstrap_seed":20261204,"artifact_directory":str(base),
             "code_commit":subprocess.check_output(["git","rev-parse","HEAD"],cwd=Path(__file__).resolve().parents[1],text=True).strip(),
             "torch":str(torch.__version__),"numpy":np.__version__}
-    if min(groups.values())<2 or not all(qc[r]["frame_zero_dominant"] for r in runs):
-        report["decision"]="measurement_not_interpretable"
+    if min(groups.values()) < 2 or not frames_pass:
+        report.update(decision="measurement_not_interpretable", planned_resamples=20000,
+                      resamples=0, resampling=None, gpu=None, inference_evaluated=False)
     else:
         cal=torch.stack(stats["unanchored"]["calibration"])
         test=torch.stack(stats["unanchored"]["evaluation"])
@@ -194,10 +206,5 @@ if __name__=="__main__":
     args=p.parse_args()
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable; no CPU fallback")
-    means=[]
-    for seed in SEEDS:
-        with np.load(args.frozen_models/f"source_models_seed{seed}.npz",allow_pickle=False) as z:
-            means.append(float(z["source_train_raw_masked_mean"].item()))
-    source_means=tensor(means)
     with torch.inference_mode():
-        evaluate(args.base,args.frozen_models,source_means,args.study)
+        evaluate(args.base, args.frozen_models, study=args.study)
