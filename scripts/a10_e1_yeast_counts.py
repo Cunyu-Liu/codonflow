@@ -10,6 +10,7 @@ import sys
 import numpy as np
 
 RUNS = ("SRR6515961", "SRR6515962", "SRR6515963")
+STUDY_RUNS = {"GSE109734": RUNS, "GSE270790": ("SRR29550569", "SRR29550568")}
 DECOY = "ncRNA_"
 FLANK = 18
 OFFSET = 15
@@ -93,7 +94,9 @@ def build_reference(base, cds_path):
 def prepare_reads(base, run):
     # FASTA is sufficient for the fixed Bowtie -v mismatch criterion.
     lengths = Counter()
-    total = kept = trimmed = 0
+    total = kept = trimmed = input_bases = 0
+    # The W303 public deposit contains variable-length fragments, not the 100 nt instrument reads.
+    trim_adapter = run in STUDY_RUNS["GSE109734"]
     adapter = ADAPTER.encode()
     prefix = adapter[:8]
     for header in sys.stdin.buffer:
@@ -103,7 +106,8 @@ def prepare_reads(base, run):
         if not header.startswith(b"@") or not plus.startswith(b"+") or len(sequence) != len(quality):
             raise ValueError(f"Malformed FASTQ entry after {total} reads")
         total += 1
-        index = sequence.find(prefix)
+        input_bases += len(sequence)
+        index = sequence.find(prefix) if trim_adapter else -1
         if index >= 0 and adapter.startswith(sequence[index:index+len(adapter)]):
             sequence = sequence[:index]
             trimmed += 1
@@ -112,7 +116,7 @@ def prepare_reads(base, run):
             sys.stdout.buffer.write(b">"+str(total).encode()+b"\n"+sequence+b"\n")
             kept += 1
     (base/"logs"/f"{run}.trim.json").write_text(json.dumps(
-        {"total": total, "adapter_trimmed": trimmed, "length_26_30": kept, "lengths": lengths}, indent=2)+"\n")
+        {"total": total, "input_bases": input_bases, "adapter_trimmed": trimmed, "length_26_30": kept, "lengths": lengths}, indent=2)+"\n")
 
 
 def count(base, run):
@@ -149,7 +153,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task",choices=["reference","reads","count"])
     parser.add_argument("base",type=Path)
-    parser.add_argument("--run",choices=RUNS)
+    parser.add_argument("--run",choices=(*RUNS, *STUDY_RUNS["GSE270790"]))
     parser.add_argument("--cds",type=Path)
     args=parser.parse_args()
     if args.task=="reference":

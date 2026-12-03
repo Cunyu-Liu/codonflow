@@ -9,6 +9,8 @@ case "$run" in
   SRR6515961) expected=28905052 ;;
   SRR6515962) expected=37334344 ;;
   SRR6515963) expected=17505437 ;;
+  SRR29550569) expected=14466272 ;;
+  SRR29550568) expected=17456417 ;;
   *) echo "Unregistered accession: $run" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."

@@ -1,4 +1,4 @@
-"""Evaluate the frozen GSE109734 calibration question for observed yeast transcripts."""
+"""Evaluate the frozen study-specific calibration comparison for observed yeast transcripts."""
 import argparse
 from contextlib import ExitStack
 import csv
@@ -12,7 +12,7 @@ import numpy as np
 import torch
 
 from a8_rk37_run_translation_pivot import feature_matrix
-from a10_e1_yeast_counts import fasta, RUNS, FLANK
+from a10_e1_yeast_counts import fasta, STUDY_RUNS, FLANK
 
 SEEDS = (1234, 2345, 3456)
 DTYPE = torch.float64
@@ -65,7 +65,8 @@ def csv_out(path, rows):
         writer.writerows(rows)
 
 
-def evaluate(base, frozen, source_means):
+def evaluate(base, frozen, source_means, study="GSE109734"):
+    runs = STUDY_RUNS[study]
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA required by protocol")
     start=time.monotonic()
@@ -74,17 +75,17 @@ def evaluate(base, frozen, source_means):
     with (base/"reference/gene_split.tsv").open() as f:
         split={r["gene"]:r["split"] for r in csv.DictReader(f,delimiter="\t")}
     models={arm:coefficients(frozen,arm) for arm in ("unanchored","anchored")}
-    qc={r:json.loads((base/"logs"/f"{r}.mapping.json").read_text()) for r in RUNS}
-    eligible_counts={r:0 for r in RUNS}
+    qc={r:json.loads((base/"logs"/f"{r}.mapping.json").read_text()) for r in runs}
+    eligible_counts={r:0 for r in runs}
     gene_names={"calibration":[],"evaluation":[]}
     stats={a:{"calibration":[],"evaluation":[]} for a in models}
     lengths=[]
     with ExitStack() as stack:
-        archives=[stack.enter_context(np.load(io.BytesIO((base/"counts"/f"{run}.npz").read_bytes()),allow_pickle=False)) for run in RUNS]
+        archives=[stack.enter_context(np.load(io.BytesIO((base/"counts"/f"{run}.npz").read_bytes()),allow_pickle=False)) for run in runs]
         for gene,padded in fasta(base/"reference/cds_flanked.fa"):
             counts=[archive[gene] for archive in archives]
             eligible=[np.mean(c>0.5)>0.6 and np.any(c[5:-4]>0.5) for c in counts]
-            for run,flag in zip(RUNS,eligible):
+            for run,flag in zip(runs,eligible):
                 eligible_counts[run]+=int(flag)
             if not all(eligible):
                 continue
@@ -116,14 +117,14 @@ def evaluate(base, frozen, source_means):
             if side=="evaluation":
                 lengths.append(npos)
     groups={s:len(v) for s,v in gene_names.items()}
-    report={"study":"GSE109734","source_model_seeds":SEEDS,"runs":RUNS,"reference_genes":len(split),
+    report={"study":study,"source_model_seeds":SEEDS,"runs":runs,"reference_genes":len(split),
             "eligible_per_run":eligible_counts,"common_genes":groups,"mapping_qc":qc,
             "frozen_fit_directory":str(frozen),"gpu":torch.cuda.get_device_name(0),
             "resampling":"paired genes; independently resampled calibration and evaluation sets; refit in each draw",
             "resamples":20000,"bootstrap_seed":20261204,"artifact_directory":str(base),
             "code_commit":subprocess.check_output(["git","rev-parse","HEAD"],cwd=Path(__file__).resolve().parents[1],text=True).strip(),
             "torch":str(torch.__version__),"numpy":np.__version__}
-    if min(groups.values())<2 or not all(qc[r]["frame_zero_dominant"] for r in RUNS):
+    if min(groups.values())<2 or not all(qc[r]["frame_zero_dominant"] for r in runs):
         report["decision"]="measurement_not_interpretable"
     else:
         cal=torch.stack(stats["unanchored"]["calibration"])
@@ -135,7 +136,7 @@ def evaluate(base, frozen, source_means):
             evaluation=test.cpu().numpy(),
             calibration_genes=np.asarray(gene_names["calibration"]),
             evaluation_genes=np.asarray(gene_names["evaluation"]),
-            runs=np.asarray(RUNS),
+            runs=np.asarray(runs),
             seeds=np.asarray(SEEDS),
             moment_names=np.asarray(["mean_x", "mean_y", "mean_x2", "mean_xy", "mean_y2"]),
         )
@@ -157,12 +158,12 @@ def evaluate(base, frozen, source_means):
         run_gains=averaged.mean(1).cpu().tolist()
         report.update({"constant_mse":float(const.mean()),"affine_mse":float(model.mean()),"gain":gain,
                        "relative_percent":100*gain/float(const.mean()),"paired_95ci":ci,
-                       "fraction_improved":float((by_gene>0).double().mean()),"gain_per_run":dict(zip(RUNS,run_gains)),
-                       "positions_per_run":dict(zip(RUNS,np.sum(lengths,axis=0).tolist())),
+                       "fraction_improved":float((by_gene>0).double().mean()),"gain_per_run":dict(zip(runs,run_gains)),
+                       "positions_per_run":dict(zip(runs,np.sum(lengths,axis=0).tolist())),
                        "decision":"external_direction_replicated" if ci[0]>0 and min(run_gains)>0 else "criterion_not_met"})
         by_gene_rows=[]
         for gene,d,l in zip(gene_names["evaluation"],delta.mean(2).cpu().tolist(),lengths):
-            by_gene_rows.append({"gene":gene,**{f"{r}_gain":v for r,v in zip(RUNS,d)},**{f"{r}_positions":n for r,n in zip(RUNS,l)}})
+            by_gene_rows.append({"gene":gene,**{f"{r}_gain":v for r,v in zip(runs,d)},**{f"{r}_positions":n for r,n in zip(runs,l)}})
         csv_out(dst/"heldout_gene_effects.csv",by_gene_rows)
         by_run=[]
         for arm in models:
@@ -172,7 +173,7 @@ def evaluate(base, frozen, source_means):
             baseline,model_loss=loss(armtst,(c,a,b))
             x,y,xx,xy,yy=armtst.unbind(-1)
             raw=xx-2*xy+yy
-            for i,run in enumerate(RUNS):
+            for i,run in enumerate(runs):
                 for j,seed in enumerate(SEEDS):
                     by_run.append(dict(run=run,seed=seed,arm=arm,calibration_constant=float(c[i,j]),
                                        affine_intercept=float(a[i,j]),affine_slope=float(b[i,j]),
@@ -189,6 +190,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("base",type=Path)
     p.add_argument("frozen_models",type=Path)
+    p.add_argument("--study", choices=STUDY_RUNS, default="GSE109734")
     args=p.parse_args()
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable; no CPU fallback")
@@ -198,4 +200,4 @@ if __name__=="__main__":
             means.append(float(z["source_train_raw_masked_mean"].item()))
     source_means=tensor(means)
     with torch.inference_mode():
-        evaluate(args.base,args.frozen_models,source_means)
+        evaluate(args.base,args.frozen_models,source_means,args.study)
