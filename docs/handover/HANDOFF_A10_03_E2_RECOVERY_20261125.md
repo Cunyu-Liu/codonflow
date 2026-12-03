@@ -1,6 +1,6 @@
 # HANDOFF A10-03：E2 历史失败、release 工程验收与 w21 OOM 收束
 
-- 文档日期：2026-11-25；最近复核：2026-11-27（v15 四个 independent shards 只读阶段验收与 12-worker temporary 持续运行快照）
+- 文档日期：2026-11-25；最近复核：2026-11-27（v15 四个 independent shards 只读阶段验收与 12-worker temporary 持续运行快照）；2026-12-03（teams 恢复、永久迁移与 v16 主动收束，见第 12 节）
 - 失败事件日期：2026-11-24（v7）；2026-11-25（v8）；2026-11-26（v10/w23/w21/v11/v12/v13）；v13 已于 2026-11-26 22:36:45+08:00 退出 1，最终无完成摘要
 - 阶段：A10-03 / E2
 - 状态：**v7、v8、v10/w23/w21、v11/v12/v13 历史 fail-closed 不删除。v13 使用启动时代码祖先 `40603527afa3ee2275166b4293234cdd48a9e38c`，运行 13321.0843 s 后在 position/epoch890 OOM、退出 1；2 个成功 cache shard 加 1 个 OOM 失败 shard 共 3 个终止 shard，无完成摘要。独立 verifier 当前证据基线为 `cac91df1468b0e01b4e619a5ca9f57e4b242896d`：全量 952 passed/1 failed/1 skipped/5 subtests，唯一失败为共享 GPU synthetic 多 worker OOM；干净 checkout 的 1/2-worker synthetic 各 27/27 shards、verifier 各 28/28 checks，manifest SHA `e34cba…`。受控真实 CUDA A/B 已定位为 output-gradient hook 闭包逐 batch 保留 CUDA 张量，本轮未修改生产代码、protocol、Gate 或 v13 artifacts；E2/H2/G1 未完成、未裁决且未通过。**
@@ -258,3 +258,35 @@ PYTHONPATH=src:. /root/miniconda3/envs/codonflow/bin/python scripts/a10_03_verif
 - 以可发表论文为目标，推进合法高指标：强 baseline、冻结划分、独立复核、完整成本和失败边界仍是硬约束。
 - 不得声称真实生物功能、疗效、免疫原性或普遍表达提升；禁止 target leakage、伪造轨迹/成本、弱 baseline 包装、把 proxy 当真实功能或事后挑选阳性结果。
 - 本战略不改变 E2/H2/G1 未裁决、untouched 冻结和 temporary 产物迁移边界。
+
+## 12. 2026-12-03：teams 恢复、永久迁移与 v16 主动收束
+
+### 12.1 资源恢复与迁移范围
+
+- teams `/teams/HoulabData_1788502323` 已恢复可写，迁移时可用 **991499911168 bytes（df 约 924G）**；`/dev/shm` 仅剩 **489066496 bytes（约 466MB）**，占用大头为其他项目的 `efg_slim_20261130`、`hf_home`、`rinalmo_emb`，本轮未触碰。
+- 迁移源为 `/dev/shm/codonflow_a10_e2/` 全量 **184 文件（约 24MB）**：v15/v16 输出与 exit/launch 文件、17-shard cache 及 failures、v15 日志/observation/launch manifest、`v15_cache_integrity_v1.json`、capture sanitizer 与精确 IMA 诊断证据（`capture_validation_v1_temporary/`、`v15_exact_ima_v1/`）、temporary 测试日志和 `ood_candidates/` 抓取失败页。目标为 `/teams/HoulabData_1788502323/liucunyu/codonflow1031/a10/e2/migrated_20261203/`，payload 与源目录结构一致，迁移证据在 `_migration_evidence/`。
+- 初始复制在 v16 仍运行时执行，**184/184 逐文件 SHA256 校验通过**；活跃文件 `kinetic_development_v15_from_scratch_shard_cache/failures/pre_backward_latest.npz`（持续覆盖）与 `kinetic_development_v16.nohup.log`（追加）标记 **active-at-copy**，逐次记录复制前/后源 hash 与目标 hash。manifest SHA `46936dbe0d2bc28f63c3d158e516025602bdb333f9203c4c0a3c645935261883`。
+
+### 12.2 v16 主动收束（deliberate stop，非科学失败）
+
+- 收束前重新核对 launcher `493602`（`kinetic_development_v16_launcher.sh`）、producer `493604`（完整命令行含 v16 输出与 v15 cache）和 6 个 spawn workers `493618/493621/493622/493623/493624/493625`（ppid 均为 493604）的身份，保存 PID/ppid/starttime/cmdline 快照，SHA `6276010fba70b87a9ab76ccd1c88df778a236e215c7a06a63fba93989db7743e`。
+- **2026-12-03 13:56:00+08:00** 仅向 worker `493618` 发送一次 SIGTERM。executor 按既有 fail-closed 路径写 `kinetic_development_v16/failure.json`：`ShardExecutionError`/`BrokenProcessPool`，wall-clock **401904.3212988684 s（约 4.65 天）**，中断 shard 为 seed1234/outer1/kinetic，5 个 kinetic specs 未提交；`_cancel_and_terminate` 回收全部 6 workers（exit codes 均 -15），`all_workers_reaped=true`、`killed_worker_pids=[]`、`scientific_gate_claimed=false`。launcher 写 `.exit_code=1` 后自行退出；v16 launcher 不写 `.finished`，退出时间以 `failure.json` `recorded_utc=2026-12-03T05:56:01.406327+00:00` 为准。上一轮监控循环 `493664` 检测到 producer 退出后自终止，已核实消失。**无 SIGKILL，未向任何其他项目进程发信号**。
+- `failure.json` 中的 `BrokenProcessPool` 文本是本次主动 SIGTERM 的预期后果，**登记为主动停止而非数值/科学失败**；v16 运行期间未出现新的 OOM/IMA 失败记录。closeout 明确 `deliberate_stop=true`、`scientific_failure=false`。
+- 停止时 GPU 上另有外部进程 `2051299`（`/home/cunyuliu/rna-ft-eval`，`rnafteval.finetune_one` RiNALMo-650M），非 CodonFlow，未触碰、未发信号、未改其环境。
+
+### 12.3 停止后终验与最终科学状态
+
+- producer 退出后源目录静止，终验重复制 4 个变化/新增文件（最终 latest 快照、`.exit_code`、最终 nohup 日志、`failure.json`），**186/186 文件源/目标/复核三方 SHA256 逐位一致**，目标 payload 无多余文件；报告 SHA `2c04daaea843974bd1164208e8c729e245db5d99027973a9b21e4d169403c526`。**tmpfs 源未删除**，保留待 owner 决定；历史失败产物一律不覆盖。
+- 最终 cache：**17 个完成 shard＝9 independent＋8 position，0 kinetic**。第 17 个 `seed_02_outer_02_position.npz` 于 2026-12-03 13:25:09+08:00（v16 运行中）完成；`seed_02_outer_01_position` 未完成。v16 输出仅 `provenance.json`、`splits.json`、`failure.json`，**无 `summary.json`、`predictions.npz`、`parallel.json`、`curves.jsonl`**，无 outer 预测或统计判决。
+- 关键产物 SHA：`failure.json`=`11f55f9744886d4626bfb52042945e79d0932054ce7d74865ead6364817ac7dc`，`.exit_code`=`4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865`，最终 nohup 日志=`4e00aeb1fd972e60d1544ab3fc134f3125a7684759953af4c73a2a2ae67f5996`，最终 `pre_backward_latest.npz`=`732b904dddd4c28d95531ddbd335bb332cf52b13592f2f400d93b311e1bf6552`，v16 provenance=`2ec1cbe1eee1439e56ad03c334def094f8839c97512afc298ac894afa3f14b55`。
+
+### 12.4 迁移副本完整性与真实 CUDA 验证
+
+- 对 **teams 迁移副本**用生产 `parallel.load_shard` 复核全部 17 shard：五字段 identity（protocol `3c4b9a3b…`、implementation `c26afcc6…`、mean-field `f4805ace…`、banded backend `fdd7881a…`、parallel `425d5eaa…`）、schema/canonical spec、NPZ 与 sidecar SHA、18 条曲线、3 个 selected members 全部通过；旧 16 shard 的 science SHA 与 `v15_cache_integrity_v1.json` 逐一一致，第 17 个为新登记。报告 SHA `f36864332714f49f21b715d427b5ed1d8b4dfbc538df38b98d4d680b1e6394af`。
+- 停止后真实 CUDA 探针（RTX 5090，torch 2.14.1+cu132，memory fraction 0.0625 护栏）：生产 `forward_arm` kinetic 臂、长度 8/16/32/64 合成 batch、float64 前后向，最大归一化残差 **1.927303468164122e-15 ≤ 1e-10**，梯度全部有限，峰值 **67190272 bytes**；独立诊断调用 backward recovery 最大 **6.743827718526068e-12**。首次探针因 harness 复用已释放 autograd 图报错，保留于 `cuda_probe_attempt1_error_v1.txt`，修正为 detach 输入后通过；生产代码未改。报告 SHA `26ecea6f1b452a5d142a673720daac52a7942a8c223493af70d55ca714ee733c`。该探针只证明停止后 GPU/生产数值路径健康，**不是科学运行**。
+- 主动停止 closeout 为 `migrated_20261203/_migration_evidence/v16_deliberate_stop_closeout_v1.json`，SHA **`97836c7e6edf6febbf65d71c1ee9b42c6e81b398fe70272b21ad566b6d399e41`**。
+
+### 12.5 身份与边界
+
+- capture 工作树 HEAD 仍为文档提交 `63b54aae879753f4d624ddc682f3f73350458e40`（生产启动代码祖先 `911390cbe589d46d093dec37883269242570a19e`），本轮未修改生产代码、protocol、统计、Gate 或 `1e-10`；GitHub `a8-rk` 推送前 HEAD 为 `1ce6f4aca7a6d30212fe9e5461e9293c2e248346`。
+- **E2/H2/G1 未完成、未裁决且未通过**；0 kinetic shard 意味着流守恒臂没有任何完整 outer 结果，17 个 baseline shard 只支持工程与训练记录验收。原 v15 IMA 根因仍未闭合，四问门槛与 2026-11-29 owner 战略边界不变；untouched24/MAGE functional untouched 及派生文件继续禁读。v1–v16 全部失败历史保留，不覆盖旧产物；后续任何重启须另行授权并按第 7 节合同执行。
