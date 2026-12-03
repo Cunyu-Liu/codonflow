@@ -1,12 +1,13 @@
 # HANDOFF A10-03：E2 历史失败、release 工程验收与 w21 OOM 收束
 
-- 文档日期：2026-11-25；最近复核：2026-11-27（v15 四个 independent shards 只读阶段验收与 12-worker temporary 持续运行快照）；2026-12-03（teams 恢复、永久迁移与 v16 主动收束，见第 12 节；v17 生产恢复与 fastforward 独立审查，见第 13 节；当晚 v17 A/B 最终裁决——采用 cpu_accelerated 方案 A、主动停止 capture-v17 方案 B，见第 14 节）
+- 文档日期：2026-11-25；最近复核：2026-11-27（v15 四个 independent shards 只读阶段验收与 12-worker temporary 持续运行快照）；2026-12-03（teams 恢复、永久迁移与 v16 主动收束，见第 12 节；v17 生产恢复与 fastforward 独立审查，见第 13 节；当晚 v17 A/B 最终裁决——采用 cpu_accelerated 方案 A、主动停止 capture-v17 方案 B，见第 14 节；当晚 v17 verifier 兼容性预检与运行中快照，见第 15 节）
 - 失败事件日期：2026-11-24（v7）；2026-11-25（v8）；2026-11-26（v10/w23/w21/v11/v12/v13）；v13 已于 2026-11-26 22:36:45+08:00 退出 1，最终无完成摘要
 - 阶段：A10-03 / E2
 - 状态：**v7、v8、v10/w23/w21、v11/v12/v13 历史 fail-closed 不删除。v13 使用启动时代码祖先 `40603527afa3ee2275166b4293234cdd48a9e38c`，运行 13321.0843 s 后在 position/epoch890 OOM、退出 1；2 个成功 cache shard 加 1 个 OOM 失败 shard 共 3 个终止 shard，无完成摘要。独立 verifier 当前证据基线为 `cac91df1468b0e01b4e619a5ca9f57e4b242896d`：全量 952 passed/1 failed/1 skipped/5 subtests，唯一失败为共享 GPU synthetic 多 worker OOM；干净 checkout 的 1/2-worker synthetic 各 27/27 shards、verifier 各 28/28 checks，manifest SHA `e34cba…`。受控真实 CUDA A/B 已定位为 output-gradient hook 闭包逐 batch 保留 CUDA 张量，本轮未修改生产代码、protocol、Gate 或 v13 artifacts；E2/H2/G1 未完成、未裁决且未通过。**
 - **2026-11-27 当前权威更新：v14 恢复代码为 `fe11a241…`，hook 修复定向测试独立复跑为 31 passed；本轮登记时 memory 工作树 `/home/codonflow-a10-e2-memory` HEAD 为 `3ba302dfcab8dd250409bcf1b514c415a5b3f9f9`。v13 复用 oracle 严格只有 2 个成功 independent shard（outer0/1）。三臂 1000-step 无显式 GC soak 均完成并有界，kinetic 峰值约 100.58 MB、后半程下降，未见持续线性增长。outer0 正式 replay 结构完整但有 547 个字段不一致，science SHA 由 `cc3a19a7…` 变为 `d8b4817d…`，逐位不等价，按合同拒绝复用；outer1 未重放，旧 cache 不变。v14 已从全新空 cache 启动，输出 `kinetic_development_v14`，cache `kinetic_development_v14_from_scratch_shard_cache`，producer PID `4176767`，4 workers，cache hits 预期 0，不是 2 或 3；登记时未见 OOM，warnings 保留，尚无完成摘要。E2/H2/G1 仍未完成、未裁决且未通过。**
 - **2026-12-03 v17 生产恢复登记（已被当晚最终裁决覆盖，见第 14 节）：fastforward 独立审查确证默认路径逐位不变（三进程探针 6/6 案例含梯度逐位一致）、`cpu_accelerated` 停滞早停在真实样本产生非逐位稳态尾差（本轮实测 real_longest4 最大 rho 差 5.55e-16，报告 v2 约 1e-14），且 mean-field 文件 SHA 变为 `355aa9c9…`，与 17 个 baseline shards 的五字段 bitwise identity 复用合同冲突，故 v17 未启用加速，该组合被明确阻断。v17 已于 2026-12-03 17:52:27+08:00 从 capture 干净工作树（HEAD `63b54aae…`，生产代码祖先 `911390cb…`，五文件 SHA 与冻结 identity 逐位一致）真实启动：输出 `kinetic_development_v17`、cache `kinetic_development_v17_shard_cache` 均在 teams `a10/e2/` 正式目录；17 个迁移 baseline shards 经源/副本双重 `load_shard` 校验后复制播种，预期 17 hits/10 misses（9 kinetic＋1 position）；producer PID `2090239`、`--max-workers 9`、`CUDA_LAUNCH_BLOCKING=1`，冻结默认 arm quotas 为 kinetic=4/independent=8/position=8，实际并发 5 workers（4 kinetic＋1 position）。17:55:19 初始快照：producer 存活、0 新完成 shard、无 summary/predictions/parallel/curves/exit code，warnings 保留。kinetic 臂为已知瓶颈（v15/v16 均 0 kinetic 完成），不预写完成或成功；E2/H2/G1 仍未完成、未裁决且未通过。详见第 13 节。**
 - **2026-12-03 晚 v17 最终裁决权威更新：owner 裁决采用方案 A（cpu_accelerated 集成版）——`/home/codonflow-a10-e2-v17` HEAD `8729cbf0c1070df4c8240a5291b35de7f993a70c`（生产代码提交 `76a5959090e2f2a552e25906b5c3e0b85c909db8`，均已推送 `a8-rk`）。其 17 个 baseline shards 经严格复用审计 `pass_reuse_authorized`：机器 diff 审计确证 producer 仅 kinetic 臂 solver 调用一行加入 `forward_solver="cpu_accelerated"`、baseline independent/position 执行路径零改动；真实数据真实 CUDA 逐位差分探针 base vs release 及 base 重复全部一致；重绑定保留全部 17 个 science SHA，`load_shard` 校验未放宽。这满足第 13.2 节"另行授权严格复用合同"的路径，**覆盖此前"加速与复用不可同开"的阻断裁决**。方案 B（capture-v17，producer `2090239`/launcher `2090237`）于 **18:29:03+08:00 主动停止**：身份复核后单次 SIGTERM worker `2090291`，executor fail-closed 写 `failure.json`（BrokenProcessPool，wall **2193.1676 s**）、`exit_code=1`、0 新完成 shard，**主动停止而非科学失败**，closeout SHA `711a3e78…`。方案 A 于 **18:29:36+08:00 真实 CUDA 启动**：输出 `kinetic_development_v17_cpu_accelerated`、cache `kinetic_development_v17_cpu_accelerated_shard_cache`（17 个审计重绑定 shards，预期 17 hits/10 misses＝9 kinetic＋1 position），均在 teams `a10/e2/` 正式目录；producer `2096367`、launcher `2096366`、`--max-workers 12` 仅为上限、实际 5 spawn workers，`CUDA_LAUNCH_BLOCKING=1` 经进程环境核实；protocol SHA `3c4b9a3b…` 不变，implementation `399b955e…`、mean-field `355aa9c9…`。**数值边界：逐位不变的是默认路径与 baseline independent/position 臂；kinetic 加速臂存在实测非逐位稳态尾差（real_longest4 最大 rho 差 5.55e-16），不得把加速写成逐位等价**。初始快照 0 新完成 shard、无 summary/predictions/parallel/curves/exit code，warnings 保留；全量测试 **4 failed/986 passed/1 skipped/5 subtests**（4 个失败均为共享 GPU CUDA OOM，保留、不写成全绿）。E2/H2/G1 未完成、未裁决且未通过。详见第 14 节。**
+- **2026-12-03 深夜 v17 verifier 兼容性预检登记（当前权威，见第 15 节）：预检证据在 teams `a10/e2/verifier_compat_precheck_v17_v1/`，`run_manifest.json` SHA `5ec58ab26d4211a523452d2586fa81862bb930ab4a805fc6dbdbfdc37ddf25c9`。CPU 侧已闭合：identity 双向控制（v17 verifier 拒绝旧 identity 产物 21/28、旧 verifier 接受旧产物 28/28）、真实生产 provenance 交叉检验（v17 接受 0 不匹配、旧 verifier 因 implementation/mean-field/banded SHA 不同正确拒绝）、17 个审计重绑定 baseline cache 只读 `load_shard` 复核 17/17 science SHA 保留、arm quotas kinetic=4/independent=8/position=8 与冻结纠偏一致、9657/20000 常量核对通过。**真实 CUDA synthetic producer→cache→verifier 复现因外部 RiNALMo finetune 占卡（空闲最低约 289 MiB）未执行**，定向 pytest v1 各 1 failed（CUDA context 创建 OOM 类，非 schema/数值失败），manifest `overall_passed=False`、`cuda_repro_executed=False`，如实登记不写成全绿；显存恢复（free ≥6000 MiB）后以 `run_synthetic_repro_v1.sh` 补齐。最终科学复核必须使用 `/home/codonflow-a10-e2-v17` verifier（ready 命令见第 15.4 节），旧 `/home/codonflow-a10-e2-verifier` worktree 会因 SHA 不同对 v17 产物 fail-closed 正确拒绝，不得使用。19:31–19:33+08:00 快照：accelerated producer `2096367` 仍运行、17 baseline cache 复用中、0 kinetic 完成、0 新完成 shard、无完整产物或退出码。E2/H2/G1 未完成、未裁决且未通过。**
 - 本文只登记已核实的失败、恢复与数值验证事实及后续验收边界，不预写训练或科学成功。
 
 ## 1. v7 已核实的退出事实（不可变历史）
@@ -367,3 +368,48 @@ PYTHONPATH=src:. /root/miniconda3/envs/codonflow/bin/python scripts/a10_03_verif
 
 - 本轮仅更新四份现行文档（本恢复交接、`spec.md`、`tasks.md`、`A10_00_TASK_DATA_BASELINE_CLAIM_MATRIX.md`）的本地、`codonflow-main/docs/handover` 与 memory 镜像，并在独立 docs worktree `/home/codonflow-a10-e2-docs-20261203` 单独提交推送 `a8-rk`。第 13 节及更早历史不追改，仅加注"已被当晚最终裁决覆盖"；方案 B 的产物、fastforward/capture 工作树、迁移 payload、v1–v16 失败证据与其他项目进程均未修改。
 - **不得把加速尾差写成逐位等价**：逐位结论仅限默认路径（6/6 探针）与 baseline independent/position 臂（差分探针＋science SHA 保留）；kinetic 加速臂为合格稳态（残差 ≤1e-10）但非逐位（5.55e-16 实测尾差），不宣称统计等价、科学等价或 H2/G1。protocol、统计、Gate 与 `1e-10` 不变；untouched24/MAGE functional untouched 及派生文件继续禁读；四问门槛与 2026-11-29 owner 战略边界不变；完整产物形成后仍按第 7 节合同执行独立科学复核，G1 无增量即停止动力学主线。
+## 15. 2026-12-03 深夜：v17 verifier 兼容性预检与运行中快照
+
+### 15.1 预检身份、范围与产物
+
+- 预检目录为 `/teams/HoulabData_1788502323/liucunyu/codonflow1031/a10/e2/verifier_compat_precheck_v17_v1/`，`run_manifest.json` SHA256 **`5ec58ab26d4211a523452d2586fa81862bb930ab4a805fc6dbdbfdc37ddf25c9`**，`REPORT.md` SHA256 `748ce42313591656aee97d93e7c69f259a69fe83c3304efa82ec9fc5ac074b46`；记录时间 `2026-12-03T11:28:15.679391+00:00`（19:28:15+08:00），主机 ZDLg6Y，torch 2.14.1+cu132 / CUDA 13.2。
+- v17 worktree `/home/codonflow-a10-e2-v17` HEAD `8729cbf0c1070df4c8240a5291b35de7f993a70c`（干净）；旧 verifier worktree `/home/codonflow-a10-e2-verifier` 预检时 HEAD 实测为 `8dfc9854213ff3d14dc68c59c0eb7c4e493dca3b`（干净），其 producer 文件 SHA 为加速前身份。两 worktree 的 verifier 脚本逐字相同（SHA `9ea16443…`）；差异仅在 verifier 按自身 worktree 重建的 producer/mean-field/banded/parallel 文件 SHA。accelerated identity 与第 14 节登记一致：implementation `399b955e…`、mean-field `355aa9c9…`、banded `fdd7881a…`、parallel `425d5eaa…`、protocol `3c4b9a3b…`。
+- 本预检为 **synthetic 工程预检，非科学运行**：manifest `scientific_gate_claimed=false`、`H2_claimed=false`、`G1_claimed=false`；未修改生产代码、protocol、Gate 或 `1e-10`，未触碰生产进程与外部 GPU 进程，未启动完整训练，未读取 untouched。
+
+### 15.2 CPU 侧已闭合证据
+
+- **identity 双向控制（CPU）**：v17 verifier → 旧 `cac91df` 时代 clean repro 产物 `passed=False`、checks **21/28**、exit 1，不匹配字段为 `provenance.sha256.implementation`、`provenance.sha256.mean_field_operator`、`provenance.sha256.banded_cuda_backend`；旧 verifier → 旧 identity 产物 `passed=True`、checks **28/28**、exit 0。旧 worktree 功能正常，拒绝纯由 identity 驱动。
+- **真实生产 provenance 交叉检验**：`provenance_identity_crosscheck_v1.json` SHA `836c74da39e59697b3b853d4792ac544d7d92c4f4a45d00d5a38eb686fca0a2e`，`passed=true`：v17 verifier `audit_provenance` 接受真实生产 provenance（0 不匹配）；旧 worktree verifier 拒绝，字段同上三项。这在真实产物上直接演示 mean-field 等 SHA 差异驱动的拒绝——**旧 verifier 对 v17 产物的拒绝是合同预期的 fail-closed 正确行为，不是缺陷，也不得通过放宽 identity 校验来"修复"**。
+- **17 个审计重绑定生产 cache 只读复核**：`rebound_cache_readonly_check.json` SHA `1fc92e391189a965a9f342089e3fd80b5579367f7329492bfead7bcfb5d87677`，`passed=true`：17/17 按 v17 新 identity `load_shard` 加载成功，science/file SHA 与第 14.2 节审计 manifest 全部一致（`baseline_all_science_preserved=true`、`baseline_shards_missing=[]`），快照时 cache 共 17 NPZ。
+- **arm quotas 与合同常量**：代码常量 `DEFAULT_ARM_MAX_WORKERS={kinetic:4, independent:8, position:8}`，与冻结纠偏一致；`REAL_OUTER_TEST_KINETIC_MEMBERS=9657`（3 seeds×1073×3 selected members）、`REAL_RESAMPLES=20000`。real 模式 9657 由同一 `outer_test_member_residual_contract` 检查强制；端到端 real 复核须待完整生产产物。
+
+### 15.3 未闭合限制（如实登记，不写成全绿）
+
+- **真实 CUDA synthetic producer→cache→verifier 复现未执行**：外部 GPU 进程持续占卡（`gpu_occupation_monitor.jsonl`，空闲最低约 289 MiB），producer 拒绝 CPU 降级，按预案转为 CPU schema 测试＋明确限制。manifest `cuda_repro_executed=False`、`cuda_positive_checks_passed=null`、`cuda_old_verifier_rejection_as_expected=null`、**`overall_passed=False`**。显存恢复（free ≥6000 MiB）后执行已就位的 `bash run_synthetic_repro_v1.sh` 补齐 1/2-worker 逐位等价、cache-hit 复跑与旧 verifier 拒绝等全部 CUDA 段证据；本轮不预写其结果。
+- **定向 pytest 未全绿（失败保留）**：verifier 文件 v1 实测 **1 failed/45 passed/3 deselected（18.40 s，exit 1）**，日志 SHA `bbc0bbc4599f7f486aa14f908d711f422a4dd2f983a5e1aaffaca744de599e66`；parallel 文件 v1 **1 failed/13 passed/2 deselected（26.68 s，exit 1）**，日志 SHA `7449e9bd0e8c156f66165e872ef8bb6caa2a387b4bd7f5158ebb5859076295f2`。唯一失败为 CUDA context 创建 OOM（`cuDevicePrimaryCtxRetain`，外部 RiNALMo finetune 占卡、空闲约 291 MiB），与已知共享 GPU OOM 同类，**非 schema/数值失败**；原日志保留不覆盖，不写成通过。
+
+### 15.4 最终 ready 命令（必须使用 v17 verifier）
+
+- **仅在 `kinetic_development_v17_cpu_accelerated` 正常退出且完整产物（`summary.json`、`predictions.npz`、`parallel.json`、curves 等）齐全后执行**；真实数据默认且必须保持 **20000 resamples**，不加 `--allow-synthetic`；输出 JSON 为 exclusive 创建，预检时不存在（`ready_output_exists_already=False`），不得提前运行或用不完整产物替代科学验收。
+- **不得使用旧 `/home/codonflow-a10-e2-verifier` worktree**：其 mean-field `f4805ace…`/implementation `f464c967…`/banded `c2c70271…`/parallel `1ce2ff7c…` 为加速前身份，会对 v17 产物 fail-closed 正确拒绝（第 15.2 节已实测双向证明）。第 5.7 节旧 ready 命令仅适用于历史 v13 产物，不适用于 v17。
+
+```bash
+cd /home/codonflow-a10-e2-v17
+PYTHONPATH=src:. /root/miniconda3/envs/codonflow/bin/python scripts/a10_03_verify_e2_kinetic.py \
+  --protocol configs/a10_03_e2_kinetic_protocol_v1.json \
+  --raw /teams/HoulabData_1788502323/liucunyu/codonflow1031/rk03/raw/ribomimo/Mohammad16.txt \
+  --output-dir /teams/HoulabData_1788502323/liucunyu/codonflow1031/a10/e2/kinetic_development_v17_cpu_accelerated \
+  --output /teams/HoulabData_1788502323/liucunyu/codonflow1031/a10/e2/kinetic_development_v17_cpu_accelerated_verifier_8729cbf0_v1.json
+```
+
+### 15.5 v17 accelerated 运行中快照（2026-12-03 19:31–19:33+08:00，只读）
+
+- producer PID `2096367`（完整命令行含 v17 输出与 cache、`--device cuda:0 --max-workers 12`）与 launcher `2096366` 存活，5 个 spawn workers（`2096392/2096395/2096396/2096397/2096398`）＋resource tracker `2096391`（不计作 worker）。
+- 输出目录仍仅 `provenance.json`＋`splits.json`；cache 为 **17 个播种 baseline NPZ/17 sidecar、0 kinetic、0 新完成 shard**；无 `summary.json`、`predictions.npz`、`parallel.json`、`curves.jsonl`、exit code 或 finished。日志 88 行，numerical recovery RuntimeWarning 保留。预期 17 hits/10 misses（9 kinetic＋1 position），实际 cache_hits 只能待完整 `parallel.json` 形成后读取。
+- GPU 快照：整卡 32607 MiB、已用 31830、空闲 **281 MiB**；外部进程 `2055555`（9492 MiB）、`2090026`（3814 MiB）、`2105807`（rna-ft-eval RiNALMo-650M `finetune_mrl`，13758 MiB）均非 CodonFlow，未触碰、未发信号；CodonFlow producer 612 MiB＋5 workers 各约 810–832 MiB。共享显存资源风险如实登记，若 OOM/IMA 将按 fail-closed 保留失败证据，不冒充进展。
+- kinetic 臂为已知瓶颈（v15/v16/B 均 0 kinetic 完成），加速对 LSODA 主导超长 stiff 样本无净收益，完成时间未知；**启动与运行中快照不等于 E2 完成，不预写成功**。
+
+### 15.6 登记范围与边界
+
+- 本轮仅更新四份现行文档（本恢复交接、`spec.md`、`tasks.md`、`A10_00_TASK_DATA_BASELINE_CLAIM_MATRIX.md`）的本地、`codonflow-main/docs/handover` 镜像，并在独立 docs worktree `/home/codonflow-a10-e2-docs-20261203`（基于最新 `a8-rk` HEAD `4be05c48589ba7b06fa288b98dcfde34bf171b90`，干净）单独提交推送 `a8-rk`。第 14 节及更早历史不追改。
+- 未修改生产代码、protocol、统计、Gate 或 `1e-10`，未触碰 v17 producer/训练产物、预检产物、迁移 payload、v1–v16 失败证据与其他项目进程；untouched24/MAGE functional untouched 及派生文件继续禁读；四问门槛与 2026-11-29 owner 战略边界不变。kinetic 加速臂尾差 5.55e-16 非逐位的边界不变；完整产物形成后按第 7 节合同与第 15.4 节 ready 命令执行独立科学复核，G1 无增量即停止动力学主线。**E2/H2/G1 未完成、未裁决且未通过。**
